@@ -1,0 +1,85 @@
+---
+name: ok-council
+description: "Run any question, architecture decision, or trade-off through a cross-model AI Council over EnMaaS (Claude, GPT, Gemini, and RITS open-weights) with parallel first opinions, blind peer review, and a rotating Chairman verdict. Trigger on '/ok-council', 'council this', 'run the council', 'war room this', 'pressure-test this', 'stress-test this', 'debate this', 'порадься з радою', preset flags '--hosted', '--balanced', '--frontier', or high-stakes decisions with real trade-offs between options."
+---
+
+# `ok-council` — Cross-Model AI Council
+
+Run a question or decision through genuinely diverse LLM families over EnMaaS in three phases:
+1. **Phase 1 — First Opinions:** All preset models answer independently in parallel.
+2. **Phase 2 — Blind Peer Review:** Responses are deterministically shuffled (`Response A..N`) and reviewed blindly with structured `accuracy` & `insight` scores (self-scores excluded).
+3. **Phase 3 — Rotating Chairman Verdict:** The scheduled (or pinned) Chairman synthesizes agreements, genuine clashes, blind spots caught, a clear recommendation, and the concrete first next step.
+
+## When NOT to Use
+
+- Simple yes/no questions or factual lookups with one obvious answer.
+- Trivial style choices without meaningful trade-offs.
+
+## Step 1: Locate `<plugin-root>`
+
+Resolve `<plugin-root>` as **two directories up** from this `SKILL.md` file:
+- This file is `<plugin-root>/skills/ok-council/SKILL.md`
+- The CLI entrypoint is `<plugin-root>/scripts/council.mjs` (relative to this skill directory: `../../scripts/council.mjs`)
+
+Always invoke `node "<plugin-root>/scripts/council.mjs"` explicitly — never rely on executable (`+x`) file permissions.
+
+## Step 2: Select the Preset
+
+Choose `--preset <name>` based on user flags or decision stakes:
+
+| Trigger / Stakes | Preset | Models |
+|---|---|---|
+| Default (when unspecified or `--balanced`) | `balanced` | `claude-sonnet-5.5`, `gpt-6-luna`, `gemini-4-neon`, `inkling-2-small` |
+| `--hosted`, "hosted only", or open-weights only | `hosted` | `inkling-2-small`, `muse-spark-open`, `glm-5.3` |
+| `--frontier`, "frontier", or high-stakes / irreversible architecture decisions | `frontier` | `claude-opus-5.5`, `gpt-6.2-astra`, `gemini-4-carbon`, `muse-spark-open` |
+
+If the user references a custom preset or asks which presets/models are configured, inspect them offline with:
+
+```bash
+timeout 30 node "<plugin-root>/scripts/council.mjs" presets
+```
+
+Optional per-run flags (pass only if requested by the user):
+- `--chairman <name|rotate>` — override Chairman model for this session
+- `--no-review` — skip Phase-2 peer review for a faster 2-phase synthesis
+
+## Step 3: Gather Concise Context & Frame a Neutral Prompt
+
+Council models have **no live file or tool access** — they only see the prompt text you pass to `council.mjs`.
+
+1. **If the question depends on local code, configuration, or architecture:** Read **1–3 relevant repository files** first and extract only the essential signatures, snippets, and constraints needed to evaluate the trade-off.
+2. **Frame the prompt neutrally:** State the problem, constraints, context snippets, and candidate options objectively without steering the advisors toward a predetermined winner. Match the user's language (e.g., Ukrainian or English) when appropriate.
+3. **Write the prompt to a unique temp file** using `mktemp` so quotes, backticks, code blocks, and non-ASCII text are preserved verbatim:
+
+```bash
+TMP_QUERY="$(mktemp "${TMPDIR:-/tmp}/ok-council-query.XXXXXX")"
+cat <<'EOF' > "$TMP_QUERY"
+<neutral, self-contained framed question + concise repo context>
+EOF
+```
+
+## Step 4: Execute the Council in Background Mode
+
+Slow reasoning models (such as `glm-5.3` and `muse-spark-open`) stream tokens over several minutes across three sequential phases, which can exceed default 2-minute or 10-minute foreground tool timeouts.
+
+Run the CLI with a `1200` second (`20` minute) wrapper timeout:
+
+```bash
+timeout 1200 node "<plugin-root>/scripts/council.mjs" run --preset <preset> --query-file "$TMP_QUERY"
+```
+
+**Harness-specific execution rule (mandatory):**
+- **Claude Code (`Bash` tool):** Set `run_in_background: true`. Wait for the background task completion notification — **do NOT poll** in a `sleep` loop.
+- **OpenCode v2 (`shell` tool):** Set `background: true` (and `timeout: 1200000`). Wait for the `<background-result>` notification — **do NOT poll**.
+- **Codex CLI (`shell` / `exec_command`):** Pass `timeout_ms: 1200000` (20 minutes) so the session completes without premature termination.
+
+If the command exits with code `2` reporting a missing `ENMAAS_API_KEY`, stop and ask the user to export `ENMAAS_API_KEY` in their environment.
+
+## Step 5: Clean Up & Present the Verdict
+
+1. Remove the temporary prompt file:
+   ```bash
+   timeout 15 rm -f "$TMP_QUERY"
+   ```
+2. Present the Markdown verdict returned on `stdout` directly in your reply (preserving the council metadata header, agreements, clashes, blind spots, recommendation, first next step, and sources).
+3. **Never** create HTML report files in the user's project directory. Run logs and raw transcripts are persisted automatically under `${OK_COUNCIL_HOME:-$HOME/.ok-council}/logs/`.

@@ -1,239 +1,217 @@
 # ok-council
 
-A Claude Code plugin that runs your question through three different LLMs — **Claude Opus 4.6**, **Gemini 3.1 Pro**, and **GPT-5.4** — has them peer-review each other anonymously, then synthesizes a verdict.
+A zero-dependency cross-model AI Council plugin for **Claude Code**, **Codex CLI**, and **OpenCode v2**. Queries diverse LLM families (Anthropic Claude, OpenAI GPT, Google Gemini, and RITS open-weights models) directly over the **EnMaaS HTTP API** — with parallel first opinions, blind peer review, rotating Chairman synthesis, and empirical Chairman benchmarking.
 
 ## How It Works
 
-```
-         ┌──────────────┐
-         │  Your Query   │
-         └──────┬───────┘
-                │
-    ┌───────────┼───────────┐
-    ▼           ▼           ▼
-┌────────┐ ┌────────┐ ┌────────┐
-│ Claude │ │ Gemini │ │  GPT   │   Phase 1: Independent answers
-│Opus 4.6│ │3.1 Pro │ │  5.4   │
-└───┬────┘ └───┬────┘ └───┬────┘
-    │          │          │
-    ▼          ▼          ▼
-   Anonymize responses (A, B, C)
-    │          │          │
-    ▼          ▼          ▼
-┌────────┐ ┌────────┐ ┌────────┐
-│ Review │ │ Review │ │ Review │   Phase 2: Blind peer review
-│  A,B,C │ │  A,B,C │ │  A,B,C │
-└───┬────┘ └───┬────┘ └───┬────┘
-    │          │          │
-    └──────────┼──────────┘
-               ▼
-        ┌─────────────┐
-        │  Chairman    │               Phase 3: Synthesis
-        │ (Claude Opus)│
-        └──────┬──────┘
-               ▼
-        ┌─────────────┐
-        │   Verdict    │
-        └─────────────┘
+```text
+                ┌──────────────────────┐
+                │  Framed User Query    │
+                └──────────┬───────────┘
+                           │
+        ┌──────────────────┼──────────────────┐
+        ▼                  ▼                  ▼
+  ┌───────────┐      ┌───────────┐      ┌───────────┐
+  │ Model 1   │      │ Model 2   │ ...  │ Model N   │   Phase 1: Parallel First Opinions
+  └─────┬─────┘      └─────┬─────┘      └─────┬─────┘
+        │                  │                  │
+        ▼                  ▼                  ▼
+     Deterministic shuffle -> Anonymized Responses A..N
+        │                  │                  │
+        ▼                  ▼                  ▼
+  ┌───────────┐      ┌───────────┐      ┌───────────┐
+  │ Blind     │      │ Blind     │ ...  │ Blind     │   Phase 2: Peer Review + JSON Scores
+  │ Critique  │      │ Critique  │      │ Critique  │            (self-scores excluded)
+  └─────┬─────┘      └─────┬─────┘      └─────┬─────┘
+        └──────────────────┼──────────────────┘
+                           ▼
+                 ┌───────────────────┐
+                 │ Rotating Chairman │                  Phase 3: De-anonymized Synthesis
+                 └─────────┬─────────┘
+                           ▼
+                 ┌───────────────────┐
+                 │ Markdown Verdict  │
+                 └───────────────────┘
 ```
 
-1. **First Opinions** — All three models answer your question independently and in parallel.
-2. **Anonymous Review** — Responses are anonymized (A/B/C) and each model scores and critiques the others without knowing who wrote what.
-3. **Chairman Synthesis** — Claude de-anonymizes, weighs all responses and reviews, and produces a structured verdict with agreement points, disagreements, review highlights, and a final answer.
-
-## When to Use
-
-- **Technical questions** where different models may have different training-data strengths
-- **Fact-checking** where model agreement signals higher confidence
-- **Architecture decisions** where different model biases surface different tradeoffs
-- **Blind-spot detection** when you suspect a single model may miss something
-
-## When NOT to Use
-
-- Trivial questions with one right answer
-- Creative writing where stylistic diversity matters more than factual diversity
-- Questions requiring tool use or file access (Gemini and Cursor agents only return text)
+1. **Phase 1 — First Opinions:** Dispatches all models in the selected preset concurrently over SSE streaming (`stream: true`, 10-minute default per-request timeout) so slow reasoning models never get dropped by idle gateways.
+2. **Phase 2 — Anonymous Peer Review:** Whenever `>= 3` models respond, responses are deterministically shuffled (`Response A..N`) and reviewed blindly. Trailing JSON score blocks (`accuracy`, `insight` 1–10 + `strongest` pick) are parsed automatically with self-scores excluded.
+3. **Phase 3 — Rotating Chairman Synthesis:** Selects the preset's rotating (or pinned) Chairman — with automatic fallback to the next healthy model if needed — and produces a structured Markdown verdict (`Where the Council Agrees`, `Where the Council Clashes`, `Blind Spots Caught`, `Recommendation`, `First Next Step`, `Sources`).
 
 ## Prerequisites
 
-Two external CLI tools must be installed and on your `$PATH`:
-
-| Tool | Command | How to Install |
-|------|---------|----------------|
-| Gemini CLI | `gemini` | `npm install -g @google/gemini-cli` — [github.com/google-gemini/gemini-cli](https://github.com/google-gemini/gemini-cli) |
-| Cursor Agent CLI | `agent` | `curl https://cursor.com/install -fsS \| bash` — see [cursor.com/docs/cli/installation](https://cursor.com/docs/cli/installation) |
-
-The workflow verifies both tools before running and reports clear install instructions if anything is missing.
+- **Node.js >= 20** (uses built-in `fetch`, `node:fs`, `node:crypto`, `node:test` — zero npm packages).
+- **`ENMAAS_API_KEY`** exported in your shell environment:
+  ```bash
+  export ENMAAS_API_KEY="<your-enmaas-api-key>"
+  ```
+- Optional environment variables:
+  - `ENMAAS_BASE_URL` — gateway URL override (default: `https://api.enmaas.devshift.net`)
+  - `OK_COUNCIL_HOME` — data & config directory override (default: `~/.ok-council`)
 
 ## Installation
 
-### Via marketplace
+### Claude Code
 
-```
-/plugin marketplace add
-```
+Register the `ok-plugins` marketplace once, then install `ok-council`:
 
-Select "GitHub repository" and enter `akurinnoy/ok-plugins`.
-
-```
+```text
+/plugin marketplace add https://github.com/akurinnoy/ok_plugins
 /plugin install ok-council@ok-plugins
 ```
 
-### Local (for development)
+For local development from a checkout:
 
 ```bash
-claude --plugin-dir /path/to/ok-council
+claude --plugin-dir /path/to/ok_plugins/plugins/ok-council
 ```
 
-## Usage
+### Codex CLI
 
-```
-/llm-council-crossmodel Should we use WebSockets or SSE for real-time updates in our dashboard?
-```
+Codex CLI reads `.claude-plugin/marketplace.json` together with `plugins/ok-council/.codex-plugin/plugin.json`. Open `/plugins` in Codex CLI and install **`ok-council`** from the `ok-plugins` marketplace.
 
-Or trigger it conversationally — Claude will recognize queries that benefit from cross-model diversity.
+### OpenCode v2
 
-## Plugin Structure
+Install directly from GitHub:
 
-```
-ok-council/
-├── .claude-plugin/
-│   └── plugin.json              # Plugin manifest
-├── skills/
-│   └── llm-council-crossmodel/
-│       └── SKILL.md             # Skill definition and trigger
-├── workflows/
-│   └── llm-council-crossmodel.js  # Workflow orchestration script
-├── commands/
-│   └── stats.md                 # Stats command for pairwise model analysis
-└── README.md
+```bash
+opencode plugin add 'github:akurinnoy/ok_plugins#main::path:plugins/ok-council'
 ```
 
-## Verdict Logging
+Or point `opencode.jsonc` at a local checkout for development:
 
-Each council run persists structured data to `$HOME/.claude/ok-council/logs/`:
-
-- **councils.jsonl** — one JSON record per council run, containing:
-  - `run_id`: Unique identifier for the council session
-  - `query`: The original question
-  - `timestamp`: When the council completed
-  - `models`: Array of model responses with scores and reviews
-  - `verdict`: The synthesized chairman conclusion
-
-- **responses/** — directory containing individual response files per run_id:
-  - Each run has its own subdirectory with full response transcripts
-  - Useful for auditing specific councils or debugging model behavior
-
-Example councils.jsonl entry:
-```json
+```jsonc
 {
-  "schema_version": 1,
-  "run_id": "council-1720960245123456789",
-  "timestamp": "2026-07-14T10:30:45Z",
-  "query": "Should we use WebSockets or SSE for real-time updates?",
-  "query_domain": "architecture",
-  "prompt_hash": null,
-  "models": [
-    {
-      "name": "claude-opus-4.6",
-      "version": "claude-opus-4-6[1m]",
-      "provider": "anthropic",
-      "tokens_in": null,
-      "tokens_out": null,
-      "latency_ms": null,
-      "cost_estimate_usd": null,
-      "failed": false,
-      "failure_reason": null
-    }
-  ],
-  "positions": {
-    "claude-opus-4.6": "WebSockets are better for bidirectional communication...",
-    "gemini-3.1-pro": "Consider hybrid approach...",
-    "gpt-5.4": "WebSockets for real-time collaboration..."
-  },
-  "reasoning_summaries": {
-    "claude-opus-4.6": "full-duplex communication, persistent connections, binary protocol support",
-    "gemini-3.1-pro": "simpler implementation, HTTP-compatible, built-in reconnection"
-  },
-  "peer_scores": {
-    "claude-opus-4.6": {
-      "accuracy": [8, 7, 9],
-      "insight": [7, 8, 8]
-    }
-  },
-  "strongest_picks": {
-    "claude-opus-4.6": "gpt-5.4",
-    "gemini-3.1-pro": "claude-opus-4.6"
-  },
-  "chairman_source_models": ["claude-opus-4.6", "gemini-3.1-pro"],
-  "human_verdict": null
+  "plugins": ["/abs/path/to/ok_plugins/plugins/ok-council"]
 }
 ```
 
-## Stats Command
+## Built-In Presets
 
-The `/ok-council:stats` command analyzes council runs and compares model performance against gold-label answers:
+Default preset when unspecified: **`balanced`**.
 
-### List recent councils
+| Preset | Model Name | EnMaaS Wire ID | Protocol | Effort |
+|---|---|---|---|---|
+| **`hosted`** | `inkling-2-small` | `rits/thinkingmachines/Inkling-2-Small` | `openai-chat` | `xhigh` |
+| | `muse-spark-open` | `rits/meta-models/Muse-Spark-Open-816B-A42B-NVFP4` | `openai-chat` | — |
+| | `glm-5.3` | `rits/zai-org/glm-5-3` | `openai-chat` | — |
+| **`balanced`** _(default)_ | `claude-sonnet-5.5` | `claude-sonnet-5-5` | `anthropic-messages` | `high` |
+| | `gpt-6-luna` | `gpt-6-luna` | `openai-responses` | `xhigh` |
+| | `gemini-4-neon` | `gemini-4-neon` | `openai-chat` | — |
+| | `inkling-2-small` | `rits/thinkingmachines/Inkling-2-Small` | `openai-chat` | `xhigh` |
+| **`frontier`** | `claude-opus-5.5` | `claude-opus-5-5` | `anthropic-messages` | `medium` |
+| | `gpt-6.2-astra` | `gpt-6.2-astra` | `openai-responses` | `high` |
+| | `gemini-4-carbon` | `gemini-4-carbon` | `openai-chat` | — |
+| | `muse-spark-open` | `rits/meta-models/Muse-Spark-Open-816B-A42B-NVFP4` | `openai-chat` | — |
 
+## Skills & CLI Usage
+
+### Included Skills
+
+- **`ok-council`** — Frames workspace context neutrally, selects a preset (`balanced`, `--hosted`, `--frontier`), runs the 3-phase council in background mode, and returns the synthesized verdict.
+- **`ok-council-stats`** — Reports z-normalized model quality metrics (`stats`) and runs blind Phase-3 Chairman evaluations (`benchmark-chairman`) on saved runs.
+
+### Direct CLI Commands
+
+```bash
+# List presets and active configuration (offline)
+node plugins/ok-council/scripts/council.mjs presets
+
+# Run a council session
+node plugins/ok-council/scripts/council.mjs run \
+  --preset balanced \
+  --query "Should our operator reconcile secrets via controller-runtime watches or periodic polling?"
+
+# View aggregated peer-review & reliability stats (offline)
+node plugins/ok-council/scripts/council.mjs stats
+node plugins/ok-council/scripts/council.mjs stats --preset frontier
+
+# Blind-benchmark all models in a preset as Phase-3 Chairman on recent runs
+node plugins/ok-council/scripts/council.mjs benchmark-chairman --last 3 --preset balanced
+node plugins/ok-council/scripts/council.mjs benchmark-chairman --run council-1765710000000-a1b2c3
 ```
-/ok-council:stats --list 10
-```
 
-Shows the 10 most recent council runs with their queries and verdict summaries.
+## Configuration (`~/.ok-council/config.json`)
 
-### Compare model performance
-
-```
-/ok-council:stats --compare
-```
-
-Runs all councils against the gold-labels.jsonl file and reports:
-- **Per-model accuracy** — how often each model's answer matched the known correct answer
-- **Verdict accuracy** — how often the synthesized verdict was correct
-- **Confidence correlations** — whether high model agreement correlates with correctness
-
-### Human spot-checks with `--review`
-
-```
-/ok-council:stats --review
-```
-
-Interactively walks through councils that disagreed with gold labels, allowing you to:
-- Confirm the gold label is correct (update your beliefs)
-- Confirm the council was right (gold label was wrong, update it)
-- Mark as uncertain and skip
-
-Useful for building confidence in the council workflow and refining gold labels over time.
-
-## Gold Labels
-
-Gold labels are a manually curated set of reference answers for council queries. Use them to:
-- Validate model performance over time
-- Detect when model quality changes (retraining, API updates)
-- Build confidence in the council process by measuring accuracy
-
-### Format
-
-Gold labels live in `$HOME/.claude/ok-council/logs/gold-labels.jsonl`. Each line is a JSON object:
+Create `${OK_COUNCIL_HOME:-~/.ok-council}/config.json` to customize defaults, timeouts, pinned Chairmen, or custom presets:
 
 ```json
-{"query": "Should we use WebSockets or SSE for real-time updates?", "correct_answer": "WebSockets for bidirectional, SSE for unidirectional updates", "tagged_at": "2026-07-14"}
+{
+  "defaultPreset": "balanced",
+  "timeoutMs": 600000,
+  "baseUrl": "https://api.enmaas.devshift.net",
+  "presets": {
+    "balanced": {
+      "chairman": "claude-sonnet-5.5"
+    },
+    "custom-pair": {
+      "chairman": "rotate",
+      "models": [
+        {
+          "name": "claude-opus-5.5",
+          "modelId": "claude-opus-5-5",
+          "provider": "anthropic",
+          "protocol": "anthropic-messages",
+          "effort": "medium"
+        },
+        {
+          "name": "gpt-6.2-astra",
+          "modelId": "gpt-6.2-astra",
+          "provider": "openai",
+          "protocol": "openai-responses",
+          "effort": "high"
+        }
+      ]
+    }
+  }
+}
 ```
 
-### Creating and maintaining gold labels
+## Data & Persistence
 
-1. **After a council run**, review the verdict and decide if you agree
-2. **If confident**, add the query and your known-correct answer to gold-labels.jsonl:
-   ```bash
-   echo '{"query":"your question","correct_answer":"brief description of the right answer","tagged_at":"2026-07-14"}' >> $HOME/.claude/ok-council/logs/gold-labels.jsonl
-   ```
-3. **Run stats** to see how models performed against your labels
-4. **Review disagreements** with `/ok-council:stats --review` to refine labels or spot model drift
+All logs and artifacts live under `${OK_COUNCIL_HOME:-~/.ok-council}/logs/`:
+
+- `councils.jsonl` — one single-line JSON record per council session (`run_id`, `preset`, `chairman`, `models`, `peer_scores`, `strongest_picks`, `chairman_source_models`, latency, token counts).
+- `chairman-benchmarks.jsonl` — one single-line JSON record per blind Chairman benchmark run.
+- `responses/<run_id>/opinions.json`, `reviews.json`, `verdict.md` — full per-phase transcripts used for auditing and Chairman benchmarking.
+
+## Plugin Layout
+
+```text
+plugins/ok-council/
+├── .claude-plugin/plugin.json         # Claude Code manifest
+├── .codex-plugin/plugin.json          # Codex CLI manifest
+├── package.json                       # OpenCode v2 ESM package manifest (zero dependencies)
+├── index.js                           # OpenCode v2 skill registration via ctx.skill.transform
+├── skills/
+│   ├── ok-council/SKILL.md            # Council execution skill
+│   └── ok-council-stats/SKILL.md      # Stats & Chairman benchmark skill
+├── scripts/
+│   └── council.mjs                    # CLI: run | stats | benchmark-chairman | presets
+├── lib/
+│   ├── config.mjs                     # Built-in presets & config.json validation
+│   ├── enmaas.mjs                     # Streaming EnMaaS HTTP client (3 protocols)
+│   ├── prompts.mjs                    # Opinion, blind review, and Chairman prompts + parsers
+│   ├── council.mjs                    # 3-phase orchestrator & Chairman fallback/rotation
+│   ├── storage.mjs                    # Deterministic JSONL & transcript storage
+│   └── stats.mjs                      # Z-normalized stats & blind Chairman benchmark
+└── tests/
+    ├── config.test.mjs
+    ├── enmaas.test.mjs
+    ├── council.test.mjs
+    ├── stats.test.mjs
+    └── opencode-plugin.test.mjs
+```
+
+## Testing
+
+```bash
+npm --prefix plugins/ok-council test
+```
 
 ## Credits
 
-Inspired by [Andrej Karpathy's LLM Council](https://github.com/karpathy/llm-council) — the idea of running multiple LLMs on the same question, having them peer-review each other, and synthesizing a verdict.
+Inspired by [Andrej Karpathy's LLM Council](https://github.com/karpathy/llm-council).
 
 ## License
 

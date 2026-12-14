@@ -54,11 +54,11 @@
     `ModelSpec = { name: string, modelId: string, provider: string, protocol: "anthropic-messages" | "openai-responses" | "openai-chat", effort?: string, timeoutMs?: number }`
   - `resolvePreset(config: CouncilConfig, presetName?: string): PresetConfig`
 
-- [ ] **Step 1: Remove legacy Claude-only files and create zero-dep `plugins/ok-council/package.json`**
+- [x] **Step 1: Remove legacy Claude-only files and create zero-dep `plugins/ok-council/package.json`**
 
 Delete the four legacy files above (`git rm`) and write `plugins/ok-council/package.json` with `"name": "ok-council"`, `"version": "2.0.0"`, `"type": "module"`, `"main": "index.js"`, `"scripts": { "test": "node --test tests/*.test.mjs" }`, and no dependencies.
 
-- [ ] **Step 2: Write failing config unit tests in `plugins/ok-council/tests/config.test.mjs`**
+- [x] **Step 2: Write failing config unit tests in `plugins/ok-council/tests/config.test.mjs`**
 
 ```js
 import test from "node:test";
@@ -138,21 +138,21 @@ test("loadConfig merges user config.json overrides and validates >=2 models", ()
 });
 ```
 
-- [ ] **Step 3: Run test to verify it fails**
+- [x] **Step 3: Run test to verify it fails**
 
 Run: `timeout 30 node --test plugins/ok-council/tests/config.test.mjs`
 Expected: FAIL with `ERR_MODULE_NOT_FOUND` for `../lib/config.mjs`.
 
-- [ ] **Step 4: Implement `plugins/ok-council/lib/config.mjs`**
+- [x] **Step 4: Implement `plugins/ok-council/lib/config.mjs`**
 
 Define `BUILTIN_PRESETS` with exact spec protocols and efforts (`hosted`: `Inkling-2-Small` `xhigh`, `Muse-Spark-Open`, `glm-5-3` all `openai-chat`; `balanced`: `claude-sonnet-5-5` `anthropic-messages` `high`, `gpt-6-luna` `openai-responses` `xhigh`, `gemini-4-neon` `openai-chat`, `Inkling-2-Small` `openai-chat` `xhigh`; `frontier`: `claude-opus-5-5` `anthropic-messages` `medium`, `gpt-6.2-astra` `openai-responses` `high`, `gemini-4-carbon` `openai-chat`, `Muse-Spark-Open` `openai-chat`), `chairman: "rotate"`, `ENMAAS_BASE_URL` env override support, deep-cloned preset merge so user overrides of `chairman` alone keep built-in `models`, and validation of `models.length >= 2` and valid `protocol`.
 
-- [ ] **Step 5: Run test to verify it passes**
+- [x] **Step 5: Run test to verify it passes**
 
 Run: `timeout 30 node --test plugins/ok-council/tests/config.test.mjs`
 Expected: PASS (2 tests passing).
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add plugins/ok-council
@@ -173,7 +173,7 @@ git commit -s -m "feat(ok-council): scaffold ESM package and preset config loade
   - `callModel(modelSpec: ModelSpec, prompt: string, opts: { apiKey: string, baseUrl: string, timeoutMs?: number, systemPrompt?: string, fetchImpl?: typeof fetch }): Promise<ModelCallResult>`
     where `ModelCallResult = { ok: boolean, text: string, tokensIn: number | null, tokensOut: number | null, latencyMs: number, error: string | null }`
 
-- [ ] **Step 1: Write failing EnMaaS client tests in `plugins/ok-council/tests/enmaas.test.mjs`**
+- [x] **Step 1: Write failing EnMaaS client tests in `plugins/ok-council/tests/enmaas.test.mjs`**
 
 Cover all three wire protocols + Review Focus #1 and #2:
 - `anthropic-messages`: verifies `POST /v1/messages`, `x-api-key`, `anthropic-version: "2023-06-01"`, `thinking: { type: "adaptive" }`, `stream: true`, and reassembles split SSE chunks (`content_block_delta` with `delta.type === "text_delta"`, ignoring `thinking_delta`, reading `message_start`/`message_delta` usage).
@@ -182,21 +182,21 @@ Cover all three wire protocols + Review Focus #1 and #2:
 - **Review Focus #1:** when `openai-chat` with `effort: "xhigh"` gets HTTP 400 mentioning `reasoning_effort`, retries once without `reasoning_effort` and succeeds.
 - Timeout / HTTP 500 returns `{ ok: false, text: "", error: ... }` without throwing.
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `timeout 30 node --test plugins/ok-council/tests/enmaas.test.mjs`
 Expected: FAIL with `ERR_MODULE_NOT_FOUND` for `../lib/enmaas.mjs`.
 
-- [ ] **Step 3: Implement `plugins/ok-council/lib/enmaas.mjs`**
+- [x] **Step 3: Implement `plugins/ok-council/lib/enmaas.mjs`**
 
 Use `AbortSignal.timeout(modelSpec.timeoutMs ?? opts.timeoutMs ?? 600_000)`. Normalize `baseUrl` by stripping trailing `/v1` or `/` before appending `/v1/messages`, `/v1/responses`, or `/v1/chat/completions` so both `https://api.enmaas.devshift.net` and `https://api.enmaas.devshift.net/v1` work identically. Implement a streaming line reader (`TextDecoder` with `{ stream: true }`, buffering partial lines across `reader.read()` chunks) with protocol-specific event extractors and automatic `application/json` fallback. Catch all fetch/abort/HTTP errors into `{ ok: false, text: "", tokensIn: null, tokensOut: null, latencyMs, error }`.
 
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 Run: `timeout 30 node --test plugins/ok-council/tests/enmaas.test.mjs`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add plugins/ok-council/lib/enmaas.mjs plugins/ok-council/tests/enmaas.test.mjs
@@ -229,7 +229,7 @@ git commit -s -m "feat(ok-council): add streaming EnMaaS client for anthropic, r
 - Produces from `lib/council.mjs`:
   - `runCouncil(opts: { query: string, preset: PresetConfig, dataRoot: string, apiKey: string, baseUrl: string, timeoutMs?: number, chairmanOverride?: string, skipReview?: boolean, callModelFn?: typeof callModel, onProgress?: (msg: string) => void }): Promise<{ runId: string, record: CouncilRunRecord, markdown: string }>`
 
-- [ ] **Step 1: Write failing pipeline & storage tests in `plugins/ok-council/tests/council.test.mjs`**
+- [x] **Step 1: Write failing pipeline & storage tests in `plugins/ok-council/tests/council.test.mjs`**
 
 Assert:
 - Full 3-model (`hosted`) and 4-model (`balanced`) runs execute Phase 1 in parallel, run Phase 2 blind review (even for 3 models!), exclude self-scores in `peer_scores`, rotate Chairman across consecutive runs via `countPresetRuns`, write `logs/councils.jsonl` + `logs/responses/<runId>/{opinions.json,reviews.json,verdict.md}`, and render Markdown containing preset, Chairman name, `run_id`, and verdict sections.
@@ -237,23 +237,23 @@ Assert:
 - **Review Focus #4:** when the scheduled/pinned Chairman fails in Phase 1, the next healthy model synthesizes; when the selected Chairman fails in Phase 3, `runCouncil` retries Phase 3 with the next healthy model and records the fallback; when `< 2` models survive Phase 1, `runCouncil` throws an actionable error listing per-model failures.
 - **Review Focus #5:** multiline Ukrainian queries with quotes/backticks round-trip cleanly through `saveCouncilRun` / `loadRuns` as one JSONL line per run, and an injected corrupt line in `councils.jsonl` is skipped without crashing `loadRuns`.
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `timeout 30 node --test plugins/ok-council/tests/council.test.mjs`
 Expected: FAIL with `ERR_MODULE_NOT_FOUND`.
 
-- [ ] **Step 3: Implement `lib/prompts.mjs`, `lib/storage.mjs`, and `lib/council.mjs`**
+- [x] **Step 3: Implement `lib/prompts.mjs`, `lib/storage.mjs`, and `lib/council.mjs`**
 
 - `prompts.mjs`: review prompt asks for concise critique (strongest, blind spot, missed by all) ending with a fenced `json` block `{"scores":{"A":{"accuracy":8,"insight":7}},"strongest":"A"}`; chairman prompt requests exact sections `## Where the Council Agrees`, `## Where the Council Clashes`, `## Blind Spots Caught`, `## Recommendation`, `## First Next Step`, `## Sources`.
 - `storage.mjs`: `runId` format `council-${Date.now()}-${randomBytes(3).toString("hex")}`; `mkdirSync(..., { recursive: true })`; `appendFileSync(jsonlPath, JSON.stringify(record) + "\n", "utf8")`.
 - `council.mjs`: seeded Fisher-Yates shuffle on healthy Phase-1 responders (`>= 3` triggers Phase 2; `=== 2` skips Phase 2); maps anonymized letter scores back to `model.name` while skipping `reviewer === target`; selects Chairman by `chairmanOverride ?? preset.chairman` (`"rotate"` uses `countPresetRuns(dataRoot, preset.name) % healthy.length`), with Phase-3 fallback loop across remaining healthy models if synthesis fails.
 
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 Run: `timeout 30 node --test plugins/ok-council/tests/council.test.mjs`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add plugins/ok-council/lib/prompts.mjs plugins/ok-council/lib/storage.mjs plugins/ok-council/lib/council.mjs plugins/ok-council/tests/council.test.mjs
@@ -282,29 +282,29 @@ git commit -s -m "feat(ok-council): implement 3-phase council orchestrator and J
     - `benchmark-chairman [--run <run_id> | --last <N>] [--preset <name>] [--timeout-ms <ms>] [--data-root <dir>]`
     - `presets [--data-root <dir>]`
 
-- [ ] **Step 1: Write failing stats, benchmark & CLI tests in `plugins/ok-council/tests/stats.test.mjs`**
+- [x] **Step 1: Write failing stats, benchmark & CLI tests in `plugins/ok-council/tests/stats.test.mjs`**
 
 Assert:
 - `computeStats` & `formatStatsMarkdown` compute per-model participation, failure rate, raw + z-normalized `accuracy` and `insight`, `strongest` win share, average latency, and Chairman run counts (and return a friendly empty-state message when `runs` is empty).
 - `benchmarkChairman` loads saved Phase-1 `opinions.json` and Phase-2 `reviews.json` for target run(s), generates candidate Phase-3 verdicts in parallel from every model in that preset, anonymizes them as `Verdict A..N`, has all preset models score each verdict (`synthesis`, `conflict_clarity`, `actionability` 1–10 + `best`), excludes self-votes, persists to `logs/chairman-benchmarks.jsonl`, and ranks models in Markdown output.
 - Spawning `node scripts/council.mjs presets` prints all three presets (`hosted`, `balanced`, `frontier`), and `node scripts/council.mjs run --query "test"` without `ENMAAS_API_KEY` exits with code 2 and a clear error message on `stderr`.
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `timeout 30 node --test plugins/ok-council/tests/stats.test.mjs`
 Expected: FAIL with `ERR_MODULE_NOT_FOUND`.
 
-- [ ] **Step 3: Implement `plugins/ok-council/lib/stats.mjs` and `plugins/ok-council/scripts/council.mjs`**
+- [x] **Step 3: Implement `plugins/ok-council/lib/stats.mjs` and `plugins/ok-council/scripts/council.mjs`**
 
 - `stats.mjs`: z-score normalization per reviewer across runs mapped onto `1..10` (falling back to raw mean when reviewer std-dev is 0); `benchmarkChairman` defaults to `--last 1` when `--run` is omitted, writes one JSONL line per benchmarked run to `logs/chairman-benchmarks.jsonl`, and aggregates multi-run `--last N` into a combined Chairman leaderboard recommending which model to pin in `config.json`.
 - `scripts/council.mjs`: zero-dep argv parser, progress lines written to `stderr` (`[ok-council] Phase 1/3...`) so `stdout` stays pure Markdown for the host agent.
 
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 Run: `timeout 30 node --test plugins/ok-council/tests/stats.test.mjs`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add plugins/ok-council/lib/stats.mjs plugins/ok-council/scripts/council.mjs plugins/ok-council/tests/stats.test.mjs
@@ -334,19 +334,19 @@ git commit -s -m "feat(ok-council): add stats, blind chairman benchmark, and cou
   - Codex CLI manifest `plugins/ok-council/.codex-plugin/plugin.json` (`name: "ok-council"`, `"skills": "./skills/"`, `"hooks": {}`)
   - Harness-agnostic skills `skills/ok-council/SKILL.md` and `skills/ok-council-stats/SKILL.md`
 
-- [ ] **Step 1: Write failing manifest & OpenCode plugin tests in `plugins/ok-council/tests/opencode-plugin.test.mjs`**
+- [x] **Step 1: Write failing manifest & OpenCode plugin tests in `plugins/ok-council/tests/opencode-plugin.test.mjs`**
 
 Assert:
 - `index.js` exports `default.id === "ok-council"` and `typeof default.setup === "function"`.
 - Calling `await plugin.setup(mockCtx)` invokes `ctx.skill.transform` and registers exactly `{ id: "ok-council", ... }` and `{ id: "ok-council-stats", ... }` with stripped YAML frontmatter, non-empty `description`, and existing `path` ending in `SKILL.md`, and fails gracefully without throwing if a `draft.add` call throws or `ctx` lacks `skill.transform`.
 - `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, and `package.json` all share `"name": "ok-council"` and `"version": "2.0.0"`, and every skill directory under `plugins/ok-council/skills/` starts with `ok-`.
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `timeout 30 node --test plugins/ok-council/tests/opencode-plugin.test.mjs`
 Expected: FAIL (`index.js` not found).
 
-- [ ] **Step 3: Implement manifests, `index.js`, skills, and READMEs**
+- [x] **Step 3: Implement manifests, `index.js`, skills, and READMEs**
 
 - `plugins/ok-council/index.js`: pure Node (`node:fs`, `node:path`, `node:url`), strips YAML frontmatter from each `skills/*/SKILL.md` and registers `{ id, name, description, path, content }` via `ctx.skill.transform` with per-skill `try/catch` (matching OpenCode v2 `Skill.Info` contract).
 - `plugins/ok-council/skills/ok-council/SKILL.md`:
@@ -358,17 +358,17 @@ Expected: FAIL (`index.js` not found).
   - Covers `stats` and `benchmark-chairman` (`--last N`, `--run <id>`, `--preset <name>`) and explains how to pin the winning Chairman in `~/.ok-council/config.json`.
 - Update `.claude-plugin/marketplace.json`, `plugins/ok-council/.claude-plugin/plugin.json`, `plugins/ok-council/.codex-plugin/plugin.json`, `plugins/ok-council/README.md`, and root `README.md` with install commands for Claude Code, Codex CLI, and OpenCode v2.
 
-- [ ] **Step 4: Run full test suite**
+- [x] **Step 4: Run full test suite**
 
 Run: `timeout 60 npm --prefix plugins/ok-council test`
 Expected: PASS across all 5 test files (`config`, `enmaas`, `council`, `stats`, `opencode-plugin`).
 
-- [ ] **Step 5: Remove deprecated local `~/.claude/skills/llm-council` skill and verify clean repo state**
+- [x] **Step 5: Remove deprecated local `~/.claude/skills/llm-council` skill and verify clean repo state**
 
 Run: `timeout 15 rm -rf "$HOME/.claude/skills/llm-council" && timeout 15 git status`
 Expected: `~/.claude/skills/llm-council` removed; only tracked `ok-plugins` changes present.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add .claude-plugin/marketplace.json README.md plugins/ok-council docs/superpowers

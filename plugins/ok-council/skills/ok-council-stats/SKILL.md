@@ -1,0 +1,78 @@
+---
+name: ok-council-stats
+description: "Inspect cross-model AI Council performance statistics (z-normalized accuracy/insight, win share, latency, failure rates) and run blind Phase-3 Chairman benchmarks across historical runs. Trigger on '/ok-council-stats', 'council stats', 'benchmark chairman', 'which council model is best', or requests to evaluate and pin a Chairman in config.json."
+---
+
+# `ok-council-stats` — Council Metrics & Blind Chairman Benchmark
+
+Analyze logged council sessions under `${OK_COUNCIL_HOME:-$HOME/.ok-council}` and empirically benchmark which model synthesizes the strongest Phase-3 Chairman verdicts.
+
+## Locate `<plugin-root>`
+
+Resolve `<plugin-root>` as **two directories up** from this `SKILL.md` file:
+- This file is `<plugin-root>/skills/ok-council-stats/SKILL.md`
+- The CLI entrypoint is `<plugin-root>/scripts/council.mjs` (relative to this skill directory: `../../scripts/council.mjs`)
+
+Always invoke `node "<plugin-root>/scripts/council.mjs"` explicitly — never rely on `+x` file permissions.
+
+## 1. View Aggregated Model Statistics (`stats`)
+
+Runs completely offline (no `ENMAAS_API_KEY` required) against `${OK_COUNCIL_HOME:-$HOME/.ok-council}/logs/councils.jsonl` and `logs/chairman-benchmarks.jsonl`:
+
+```bash
+timeout 60 node "<plugin-root>/scripts/council.mjs" stats
+```
+
+Filter to a specific preset (`hosted`, `balanced`, `frontier`, or a custom preset):
+
+```bash
+timeout 60 node "<plugin-root>/scripts/council.mjs" stats --preset balanced
+```
+
+Present the returned Markdown table and highlight notable patterns:
+- **Normalized Peer Quality (`Norm Acc`, `Norm Ins`):** Per-reviewer z-score normalized scores (`1..10`) eliminating harsh/generous reviewer bias, with self-scores excluded.
+- **Strongest Win Share:** How often peers picked a model's anonymized opinion as the single strongest response.
+- **Reliability & Speed:** Failure rate, average latency, token usage, Chairman synthesis count, and source citation frequency.
+
+## 2. Run a Blind Chairman Benchmark (`benchmark-chairman`)
+
+Replays saved Phase-1 opinions and Phase-2 peer reviews from historical council run(s), asks **every model in that preset** to synthesize a candidate Phase-3 Chairman verdict in parallel, shuffles them into `Verdict A..N`, and has the full preset panel blindly score each verdict on `synthesis`, `conflict_clarity`, and `actionability` (`1..10`) plus a `best` vote (excluding self-votes).
+
+Requires `ENMAAS_API_KEY` in the environment. Because this dispatches two full rounds of model calls per benchmarked run over EnMaaS, **always execute in background mode**:
+
+```bash
+# Benchmark the most recent run (default --last 1)
+timeout 1200 node "<plugin-root>/scripts/council.mjs" benchmark-chairman
+
+# Benchmark the last N runs (optionally scoped to a preset)
+timeout 1200 node "<plugin-root>/scripts/council.mjs" benchmark-chairman --last 3 --preset balanced
+
+# Benchmark a specific historical run_id
+timeout 1200 node "<plugin-root>/scripts/council.mjs" benchmark-chairman --run <run_id>
+```
+
+**Harness-specific execution rule:**
+- **Claude Code (`Bash` tool):** Set `run_in_background: true` and wait for the completion notification without polling.
+- **OpenCode v2 (`shell` tool):** Set `background: true` (and `timeout: 1200000`) and wait for `<background-result>` without polling.
+- **Codex CLI (`shell` / `exec_command`):** Pass `timeout_ms: 1200000`.
+
+Results are appended to `${OK_COUNCIL_HOME:-$HOME/.ok-council}/logs/chairman-benchmarks.jsonl` and rendered as a ranked leaderboard on `stdout`.
+
+## 3. Pinning the Winning Chairman in `config.json`
+
+By default, every preset uses `"chairman": "rotate"`. When the user wants to pin the benchmark winner (or another preferred model) for a preset, merge the `chairman` override into `${OK_COUNCIL_HOME:-$HOME/.ok-council}/config.json`:
+
+```json
+{
+  "presets": {
+    "balanced": {
+      "chairman": "claude-sonnet-5.5"
+    }
+  }
+}
+```
+
+Notes:
+- Overriding `chairman` alone keeps all built-in `models` for that preset intact.
+- If a pinned Chairman fails during Phase 1 or Phase 3 of a future run, `ok-council` automatically falls back to the next healthy model so the run still succeeds.
+- Only write or modify `${OK_COUNCIL_HOME:-$HOME/.ok-council}/config.json` when the user explicitly asks to apply/pin the setting.
