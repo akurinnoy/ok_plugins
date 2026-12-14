@@ -49,22 +49,16 @@ Council models have **no live file or tool access** — they only see the prompt
 
 1. **If the question depends on local code, configuration, or architecture:** Read **1–3 relevant repository files** first and extract only the essential signatures, snippets, and constraints needed to evaluate the trade-off.
 2. **Frame the prompt neutrally:** State the problem, constraints, context snippets, and candidate options objectively without steering the advisors toward a predetermined winner. Match the user's language (e.g., Ukrainian or English) when appropriate.
-3. **Write the prompt to a unique temp file** using `mktemp` so quotes, backticks, code blocks, and non-ASCII text are preserved verbatim:
+
+## Step 4: Execute the Council in a Single Self-Cleaning Background Command
+
+Slow reasoning models (such as `glm-5.3` and `muse-spark-open`) stream tokens over several minutes across three sequential phases, which can exceed default 2-minute or 10-minute foreground tool timeouts. Because shell variables do not persist across separate tool calls, create the `mktemp` file, register an `EXIT` cleanup trap, write the quoted heredoc, and run `council.mjs` **inside one single background invocation**:
 
 ```bash
-TMP_QUERY="$(mktemp "${TMPDIR:-/tmp}/ok-council-query.XXXXXX")"
+TMP_QUERY="$(mktemp "${TMPDIR:-/tmp}/ok-council-query.XXXXXX")" && trap 'rm -f "$TMP_QUERY"' EXIT
 cat <<'EOF' > "$TMP_QUERY"
 <neutral, self-contained framed question + concise repo context>
 EOF
-```
-
-## Step 4: Execute the Council in Background Mode
-
-Slow reasoning models (such as `glm-5.3` and `muse-spark-open`) stream tokens over several minutes across three sequential phases, which can exceed default 2-minute or 10-minute foreground tool timeouts.
-
-Run the CLI with a `1200` second (`20` minute) wrapper timeout:
-
-```bash
 timeout 1200 node "<plugin-root>/scripts/council.mjs" run --preset <preset> --query-file "$TMP_QUERY"
 ```
 
@@ -73,13 +67,9 @@ timeout 1200 node "<plugin-root>/scripts/council.mjs" run --preset <preset> --qu
 - **OpenCode v2 (`shell` tool):** Set `background: true` (and `timeout: 1200000`). Wait for the `<background-result>` notification — **do NOT poll**.
 - **Codex CLI (`shell` / `exec_command`):** Pass `timeout_ms: 1200000` (20 minutes) so the session completes without premature termination.
 
-If the command exits with code `2` reporting a missing `ENMAAS_API_KEY`, stop and ask the user to export `ENMAAS_API_KEY` in their environment.
+If the command exits with code `2` reporting a missing `ENMAAS_API_KEY`, stop and ask the user to export `ENMAAS_API_KEY` in their environment. (The `EXIT` trap automatically deletes `"$TMP_QUERY"` whether `council.mjs` succeeds or fails.)
 
-## Step 5: Clean Up & Present the Verdict
+## Step 5: Present the Verdict
 
-1. Remove the temporary prompt file:
-   ```bash
-   timeout 15 rm -f "$TMP_QUERY"
-   ```
-2. Present the Markdown verdict returned on `stdout` directly in your reply (preserving the council metadata header, agreements, clashes, blind spots, recommendation, first next step, and sources).
-3. **Never** create HTML report files in the user's project directory. Run logs and raw transcripts are persisted automatically under `${OK_COUNCIL_HOME:-$HOME/.ok-council}/logs/`.
+1. Present the Markdown verdict returned on `stdout` directly in your reply (preserving the council metadata header, agreements, clashes, blind spots, recommendation, first next step, and sources).
+2. **Never** create HTML report files in the user's project directory. Run logs and raw transcripts are persisted automatically under `${OK_COUNCIL_HOME:-$HOME/.ok-council}/logs/`.

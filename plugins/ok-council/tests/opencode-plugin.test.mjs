@@ -81,6 +81,19 @@ test("index.js exports OpenCode v2 plugin { id: 'ok-council', setup } and regist
   assert.match(councilSkill.content, /hosted/);
   assert.match(councilSkill.content, /frontier/);
 
+  const bashBlocks = [...councilSkill.content.matchAll(/```bash\r?\n([\s\S]*?)```/g)].map(
+    (m) => m[1]
+  );
+  const tmpQueryBlocks = bashBlocks.filter((block) => block.includes("$TMP_QUERY"));
+  assert.equal(
+    tmpQueryBlocks.length,
+    1,
+    "Expected $TMP_QUERY to appear in a single self-contained bash block"
+  );
+  assert.match(tmpQueryBlocks[0], /TMP_QUERY="\$\(mktemp\b/);
+  assert.match(tmpQueryBlocks[0], /trap\s+'rm -f "\$TMP_QUERY"'\s+EXIT/);
+  assert.match(tmpQueryBlocks[0], /--query-file\s+"\$TMP_QUERY"/);
+
   const statsSkill = registered.find((s) => s.id === "ok-council-stats");
   assert.match(statsSkill.content, /scripts\/council\.mjs/);
   assert.match(statsSkill.content, /stats/);
