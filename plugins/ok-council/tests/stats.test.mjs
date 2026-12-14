@@ -822,3 +822,314 @@ test("parseJudgeScores: extracts last JSON block, normalizes Verdict prefixes, c
     best: null,
   });
 });
+
+test("benchmarkChairman: scopes multi-preset logs to latest preset, supports --run <id> --preset <other>, and aborts without writing JSONL when judges fail or emit unparseable scores", async () => {
+  const dataRoot = mkdtempSync(join(tmpdir(), "ok-council-bench-edge-"));
+  try {
+    const config = loadConfig({ dataRoot, env: {} });
+    const benchJsonlPath = join(dataRoot, "logs", "chairman-benchmarks.jsonl");
+
+    // Seed mixed-preset history: 1 `hosted` run followed by 2 `balanced` runs
+    saveCouncilRun(
+      dataRoot,
+      {
+        schema_version: 1,
+        run_id: "council-3001-hosted",
+        timestamp: "2026-12-15T08:00:00.000Z",
+        preset: "hosted",
+        chairman: "muse-spark-open",
+        chairman_fallback: false,
+        query: "Hosted run question",
+        review_mode: "peer",
+        anon_map: {
+          "inkling-2-small": "A",
+          "muse-spark-open": "B",
+          "glm-5.3": "C",
+        },
+        models: [],
+        peer_scores: {},
+        strongest_picks: {},
+        chairman_source_models: [],
+      },
+      {
+        opinions: {
+          "inkling-2-small": "Hosted opinion 1",
+          "muse-spark-open": "Hosted opinion 2",
+          "glm-5.3": "Hosted opinion 3",
+        },
+        reviews: {
+          "inkling-2-small": "Hosted review 1",
+        },
+        verdict: "Original hosted verdict",
+      }
+    );
+
+    for (const [idx, runId] of [
+      "council-3002-bal1",
+      "council-3003-bal2",
+    ].entries()) {
+      saveCouncilRun(
+        dataRoot,
+        {
+          schema_version: 1,
+          run_id: runId,
+          timestamp: `2026-12-15T09:0${idx}:00.000Z`,
+          preset: "balanced",
+          chairman: "claude-sonnet-5.5",
+          chairman_fallback: false,
+          query: `Balanced run question #${idx + 1}`,
+          review_mode: "peer",
+          anon_map: {
+            "claude-sonnet-5.5": "A",
+            "gpt-6-luna": "B",
+            "gemini-4-neon": "C",
+            "inkling-2-small": "D",
+          },
+          models: [],
+          peer_scores: {},
+          strongest_picks: {},
+          chairman_source_models: [],
+        },
+        {
+          opinions: {
+            "claude-sonnet-5.5": "Balanced opinion A",
+            "gpt-6-luna": "Balanced opinion B",
+            "gemini-4-neon": "Balanced opinion C",
+            "inkling-2-small": "Balanced opinion D",
+          },
+          reviews: {
+            "claude-sonnet-5.5": "Balanced review A",
+          },
+          verdict: "Original balanced verdict",
+        }
+      );
+    }
+
+    // Also append another `hosted` run BEFORE checking multi-preset scoping?
+    // Wait: let's interleave `hosted` between `balanced` runs (hosted -> bal1 -> hosted2 -> bal2)
+    // so `allRuns.slice(-3)` WOULD have mixed presets unless scoped to latest preset (`balanced`)!
+    saveCouncilRun(
+      dataRoot,
+      {
+        schema_version: 1,
+        run_id: "council-3004-hosted2",
+        timestamp: "2026-12-15T09:10:00.000Z",
+        preset: "hosted",
+        chairman: "muse-spark-open",
+        chairman_fallback: false,
+        query: "Second hosted run question",
+        review_mode: "peer",
+        anon_map: {
+          "inkling-2-small": "A",
+          "muse-spark-open": "B",
+          "glm-5.3": "C",
+        },
+        models: [],
+        peer_scores: {},
+        strongest_picks: {},
+        chairman_source_models: [],
+      },
+      {
+        opinions: {
+          "inkling-2-small": "Hosted2 opinion 1",
+          "muse-spark-open": "Hosted2 opinion 2",
+          "glm-5.3": "Hosted2 opinion 3",
+        },
+        reviews: {},
+        verdict: "Hosted2 verdict",
+      }
+    );
+
+    saveCouncilRun(
+      dataRoot,
+      {
+        schema_version: 1,
+        run_id: "council-3005-bal3",
+        timestamp: "2026-12-15T09:20:00.000Z",
+        preset: "balanced",
+        chairman: "gpt-6-luna",
+        chairman_fallback: false,
+        query: "Third balanced run question",
+        review_mode: "peer",
+        anon_map: {
+          "claude-sonnet-5.5": "A",
+          "gpt-6-luna": "B",
+          "gemini-4-neon": "C",
+          "inkling-2-small": "D",
+        },
+        models: [],
+        peer_scores: {},
+        strongest_picks: {},
+        chairman_source_models: [],
+      },
+      {
+        opinions: {
+          "claude-sonnet-5.5": "Balanced3 opinion A",
+          "gpt-6-luna": "Balanced3 opinion B",
+          "gemini-4-neon": "Balanced3 opinion C",
+          "inkling-2-small": "Balanced3 opinion D",
+        },
+        reviews: {},
+        verdict: "Balanced3 verdict",
+      }
+    );
+
+    // 1. Total judge failure (HTTP error) AND unparseable judge output must abort BEFORE writing to chairman-benchmarks.jsonl
+    await assert.rejects(
+      () =>
+        benchmarkChairman({
+          dataRoot,
+          config,
+          runId: "council-3001-hosted",
+          apiKey: "test-key",
+          baseUrl: "https://api.enmaas.devshift.net",
+          callModelFn: async (modelSpec, prompt) => {
+            const isJudge =
+              prompt.includes("Verdict A") &&
+              prompt.includes("conflict_clarity");
+            if (!isJudge) {
+              return {
+                ok: true,
+                text: `## Recommendation\nCandidate ${modelSpec.name}`,
+                latencyMs: 10,
+              };
+            }
+            return {
+              ok: false,
+              text: "",
+              latencyMs: 10,
+              error: "HTTP 503: judge unavailable",
+            };
+          },
+        }),
+      /judge/i
+    );
+    assert.equal(
+      existsSync(benchJsonlPath),
+      false,
+      "Failed judge benchmark must not create chairman-benchmarks.jsonl"
+    );
+
+    await assert.rejects(
+      () =>
+        benchmarkChairman({
+          dataRoot,
+          config,
+          runId: "council-3001-hosted",
+          apiKey: "test-key",
+          baseUrl: "https://api.enmaas.devshift.net",
+          callModelFn: async (modelSpec, prompt) => {
+            const isJudge =
+              prompt.includes("Verdict A") &&
+              prompt.includes("conflict_clarity");
+            if (!isJudge) {
+              return {
+                ok: true,
+                text: `## Recommendation\nCandidate ${modelSpec.name}`,
+                latencyMs: 10,
+              };
+            }
+            // Healthy HTTP response, but prose-only without valid JSON scores
+            return {
+              ok: true,
+              text: "All verdicts look reasonable, no JSON block emitted.",
+              latencyMs: 10,
+            };
+          },
+        }),
+      /judge|score/i
+    );
+    assert.equal(
+      existsSync(benchJsonlPath),
+      false,
+      "Unparseable judge benchmark must not write bogus winner to chairman-benchmarks.jsonl"
+    );
+
+    const makeValidBenchMock = () => async (modelSpec, prompt) => {
+      const isJudge =
+        prompt.includes("Verdict A") && prompt.includes("conflict_clarity");
+      if (!isJudge) {
+        return {
+          ok: true,
+          text: `## Where the Council Agrees\nMarker-Candidate-${modelSpec.name}\n## Sources\n- inkling-2-small`,
+          latencyMs: 12,
+        };
+      }
+      const verdictBlocks = [
+        ...prompt.matchAll(
+          /###\s*Verdict\s+([A-Z])\b[\s\S]*?Marker-Candidate-([a-z0-9.-]+)/gi
+        ),
+      ];
+      const scores = {};
+      let bestLetter = null;
+      for (const [, letter, candName] of verdictBlocks) {
+        const val = candName === "gpt-6-luna" ? 9 : 7;
+        scores[letter] = {
+          synthesis: val,
+          conflict_clarity: val,
+          actionability: val,
+        };
+        if (candName === "gpt-6-luna") {
+          bestLetter = letter;
+        }
+      }
+      return {
+        ok: true,
+        text: `\`\`\`json\n${JSON.stringify({
+          scores,
+          best: bestLetter ?? verdictBlocks[0][1],
+        })}\n\`\`\``,
+        latencyMs: 15,
+      };
+    };
+
+    // 2. Multi-preset `councils.jsonl` with `last: 2` and NO `presetName`:
+    //    Latest run is `council-3005-bal3` (`balanced`), preceded by `council-3004-hosted2` (`hosted`),
+    //    preceded by `council-3003-bal2` (`balanced`).
+    //    Must scope to `balanced` and benchmark `[council-3003-bal2, council-3005-bal3]` ONLY!
+    const scopedRes = await benchmarkChairman({
+      dataRoot,
+      config,
+      last: 2,
+      apiKey: "test-key",
+      baseUrl: "https://api.enmaas.devshift.net",
+      callModelFn: makeValidBenchMock(),
+    });
+
+    assert.deepEqual(
+      scopedRes.entries.map((e) => e.run_id),
+      ["council-3003-bal2", "council-3005-bal3"]
+    );
+    assert.equal(scopedRes.winner, "gpt-6-luna");
+    assert.doesNotMatch(scopedRes.markdown, /muse-spark-open/);
+    assert.match(scopedRes.markdown, /"balanced"/);
+    assert.match(scopedRes.markdown, /"chairman":\s*"gpt-6-luna"/);
+
+    // 3. `--run <hosted_run_id> --preset balanced`:
+    //    Finds `council-3001-hosted` across all runs and benchmarks the `balanced` preset models on it!
+    const crossPresetRes = await benchmarkChairman({
+      dataRoot,
+      config,
+      runId: "council-3001-hosted",
+      presetName: "balanced",
+      apiKey: "test-key",
+      baseUrl: "https://api.enmaas.devshift.net",
+      callModelFn: makeValidBenchMock(),
+    });
+
+    assert.equal(crossPresetRes.entries.length, 1);
+    assert.equal(crossPresetRes.entries[0].run_id, "council-3001-hosted");
+    assert.equal(crossPresetRes.entries[0].preset, "balanced");
+    assert.deepEqual(
+      Object.keys(crossPresetRes.entries[0].candidates).sort(),
+      [
+        "claude-sonnet-5.5",
+        "gemini-4-neon",
+        "gpt-6-luna",
+        "inkling-2-small",
+      ]
+    );
+  } finally {
+    rmSync(dataRoot, { recursive: true, force: true });
+  }
+});

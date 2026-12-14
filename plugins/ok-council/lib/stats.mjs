@@ -923,52 +923,62 @@ export async function benchmarkChairman(opts = {}) {
       ? opts.presetName.trim()
       : undefined;
 
-  const runs = loadRuns(dataRoot, presetFilter ? { preset: presetFilter } : {});
+  const councilsJsonlPath = join(dataRoot, "logs", "councils.jsonl");
   let targetRuns;
+  let preset;
 
   if (typeof opts.runId === "string" && opts.runId.trim().length > 0) {
     const wantedId = opts.runId.trim();
-    const match = runs.find((r) => r.run_id === wantedId);
+    const allRuns = loadRuns(dataRoot);
+    const match = allRuns.find((r) => r.run_id === wantedId);
     if (!match) {
       throw new Error(
-        `Council run "${wantedId}" not found in ${join(
-          dataRoot,
-          "logs",
-          "councils.jsonl"
-        )}${presetFilter ? ` (filtered by preset "${presetFilter}")` : ""}`
+        `Council run "${wantedId}" not found in ${councilsJsonlPath}`
       );
     }
     targetRuns = [match];
+    preset = resolvePreset(config, presetFilter ?? match.preset);
   } else {
-    if (runs.length === 0) {
-      throw new Error(
-        `No logged council runs found in ${join(
-          dataRoot,
-          "logs",
-          "councils.jsonl"
-        )}${presetFilter ? ` for preset "${presetFilter}"` : ""}`
-      );
-    }
     const lastN = opts.last === undefined ? 1 : Number(opts.last);
     if (!Number.isInteger(lastN) || lastN < 1) {
       throw new Error(
         `Invalid --last value "${opts.last}": expected a positive integer`
       );
     }
-    targetRuns = runs.slice(-lastN);
+
+    if (presetFilter) {
+      const filteredRuns = loadRuns(dataRoot, { preset: presetFilter });
+      if (filteredRuns.length === 0) {
+        throw new Error(
+          `No logged council runs found in ${councilsJsonlPath} for preset "${presetFilter}"`
+        );
+      }
+      targetRuns = filteredRuns.slice(-lastN);
+      preset = resolvePreset(config, presetFilter);
+    } else {
+      const allRuns = loadRuns(dataRoot);
+      if (allRuns.length === 0) {
+        throw new Error(
+          `No logged council runs found in ${councilsJsonlPath}`
+        );
+      }
+      const latestPreset = allRuns[allRuns.length - 1].preset;
+      const scopedRuns =
+        typeof latestPreset === "string" && latestPreset.trim().length > 0
+          ? allRuns.filter((r) => r.preset === latestPreset)
+          : allRuns;
+      targetRuns = scopedRuns.slice(-lastN);
+      preset = resolvePreset(config, latestPreset);
+    }
   }
 
   const entries = [];
   const logsDir = join(dataRoot, "logs");
-  mkdirSync(logsDir, { recursive: true });
   const benchJsonlPath = join(logsDir, "chairman-benchmarks.jsonl");
-
-  let activePresetName = presetFilter ?? targetRuns[0].preset;
+  const activePresetName = preset.name;
 
   for (let runIdx = 0; runIdx < targetRuns.length; runIdx++) {
     const run = targetRuns[runIdx];
-    const preset = resolvePreset(config, presetFilter ?? run.preset);
-    activePresetName = preset.name;
 
     const { opinions, reviews } = loadRunArtifacts(dataRoot, run.run_id);
 
@@ -1138,10 +1148,16 @@ export async function benchmarkChairman(opts = {}) {
     }
 
     const bestPicks = {};
+    let validJudgeCount = 0;
+    const judgeDiagnostics = [];
+
     for (const jEntry of judgeEntries) {
       const judgeName = jEntry.model.name;
       if (!jEntry.healthy) {
         bestPicks[judgeName] = null;
+        judgeDiagnostics.push(
+          `- ${judgeName}: FAILED (${jEntry.res?.error || "Empty judge response"})`
+        );
         continue;
       }
 
@@ -1152,6 +1168,7 @@ export async function benchmarkChairman(opts = {}) {
         ownLetter
       );
 
+      let addedNonSelfScore = false;
       for (const [letter, triple] of Object.entries(parsed.scores)) {
         const candName = letterToCandidate[letter];
         if (!candName || candName === judgeName) {
@@ -1166,6 +1183,15 @@ export async function benchmarkChairman(opts = {}) {
           conflict_clarity: triple.conflict_clarity,
           actionability: triple.actionability,
         };
+        addedNonSelfScore = true;
+      }
+
+      if (addedNonSelfScore) {
+        validJudgeCount += 1;
+      } else {
+        judgeDiagnostics.push(
+          `- ${judgeName}: no valid non-self judge scores parsed`
+        );
       }
 
       const pickedTarget = parsed.best
@@ -1177,6 +1203,14 @@ export async function benchmarkChairman(opts = {}) {
       } else {
         bestPicks[judgeName] = null;
       }
+    }
+
+    if (validJudgeCount < 1) {
+      throw new Error(
+        `Chairman benchmark aborted for "${run.run_id}": no judges produced valid non-self scores.\n${judgeDiagnostics.join(
+          "\n"
+        )}`
+      );
     }
 
     for (const rec of Object.values(candidateRecords)) {
@@ -1207,7 +1241,11 @@ export async function benchmarkChairman(opts = {}) {
         return nameA.localeCompare(nameB);
       });
 
-    const runWinner = singleLeaderboard[0]?.[0] ?? null;
+    const runWinner =
+      singleLeaderboard[0]?.[1]?.composite !== null &&
+      singleLeaderboard[0]?.[1]?.composite !== undefined
+        ? singleLeaderboard[0][0]
+        : null;
 
     const benchEntry = {
       schema_version: 1,
@@ -1222,6 +1260,7 @@ export async function benchmarkChairman(opts = {}) {
       best_picks: bestPicks,
     };
 
+    mkdirSync(logsDir, { recursive: true });
     const singleLine = JSON.stringify(benchEntry)
       .replace(/\u2028/g, "\\u2028")
       .replace(/\u2029/g, "\\u2029");
