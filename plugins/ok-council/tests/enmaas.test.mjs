@@ -352,6 +352,41 @@ test("Review Focus #1: openai-chat retries once without reasoning_effort (or str
   assert.deepEqual(streamOptBodies[0].stream_options, { include_usage: true });
   assert.equal(streamOptBodies[1].stream_options, undefined);
 
+  // Generic extra/unknown parameter 400 when effort is set drops BOTH reasoning_effort and stream_options on retry
+  const genericRetryBodies = [];
+  const genericRetryRes = await callModel(spec, "Generic extra inputs retry", {
+    apiKey: "key-1",
+    baseUrl: "https://api.enmaas.devshift.net",
+    fetchImpl: async (_url, init) => {
+      const parsed = JSON.parse(init.body);
+      genericRetryBodies.push(parsed);
+      if (genericRetryBodies.length === 1) {
+        return jsonResponse({ detail: "Extra inputs are not permitted" }, 400);
+      }
+      return jsonResponse({
+        choices: [
+          {
+            message: {
+              content: "Recovered after dropping both effort and stream_options",
+            },
+          },
+        ],
+      });
+    },
+  });
+  assert.equal(genericRetryRes.ok, true);
+  assert.equal(
+    genericRetryRes.text,
+    "Recovered after dropping both effort and stream_options"
+  );
+  assert.equal(genericRetryBodies.length, 2);
+  assert.equal(genericRetryBodies[0].reasoning_effort, "xhigh");
+  assert.deepEqual(genericRetryBodies[0].stream_options, {
+    include_usage: true,
+  });
+  assert.equal(genericRetryBodies[1].reasoning_effort, undefined);
+  assert.equal(genericRetryBodies[1].stream_options, undefined);
+
   // Generic extra/unknown parameter 400 retries once, and if retry also fails, stops at 2 attempts
   let doubleFailCalls = 0;
   const doubleFailRes = await callModel(spec, "Double fail", {
@@ -452,4 +487,37 @@ test("errors & timeouts: returns structured { ok: false } without throwing on HT
   assert.equal(streamErr.ok, false);
   assert.equal(streamErr.text, "");
   assert.match(streamErr.error, /Overloaded/);
+
+  // 5) Non-SSE / non-JSON 200 OK (e.g. HTML SSO login page or plain-text proxy page) returns { ok: false }
+  const htmlSsoRes = await callModel(spec, "SSO intercept", {
+    apiKey: "k",
+    baseUrl: "https://api.enmaas.devshift.net",
+    fetchImpl: async () =>
+      new Response(
+        "<!DOCTYPE html><html><body><h1>Sign in to SSO</h1></body></html>",
+        {
+          status: 200,
+          headers: { "content-type": "text/html; charset=utf-8" },
+        }
+      ),
+  });
+  assert.equal(htmlSsoRes.ok, false);
+  assert.equal(htmlSsoRes.text, "");
+  assert.match(
+    htmlSsoRes.error,
+    /Unexpected non-SSE response \(text\/html; charset=utf-8\): <!DOCTYPE html>/
+  );
+
+  const plainProxyRes = await callModel(spec, "Plain proxy error", {
+    apiKey: "k",
+    baseUrl: "https://api.enmaas.devshift.net",
+    fetchImpl: async () =>
+      new Response("Upstream proxy maintenance mode", { status: 200 }),
+  });
+  assert.equal(plainProxyRes.ok, false);
+  assert.equal(plainProxyRes.text, "");
+  assert.match(
+    plainProxyRes.error,
+    /Unexpected non-SSE response.*Upstream proxy maintenance mode/
+  );
 });

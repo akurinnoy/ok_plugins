@@ -193,7 +193,21 @@ export function parseJudgeScores(judgeText, validLetters, ownLetter) {
   return { scores, best };
 }
 
-function buildJudgePrompt(query, opinionsArray, reviewsArray, anonVerdicts) {
+function buildJudgePrompt(
+  query,
+  opinionsArray,
+  reviewsArray,
+  anonVerdicts,
+  anonMap
+) {
+  const safeAnonMap = isPlainObject(anonMap) ? anonMap : {};
+  const hasAnonEntries = Object.keys(safeAnonMap).length > 0;
+
+  const mappingLines = opinionsArray.map((op) => {
+    const letter = safeAnonMap[op.name];
+    return letter ? `- Response ${letter} = \`${op.name}\`` : `- \`${op.name}\``;
+  });
+
   const sampleScores = {};
   for (let i = 0; i < anonVerdicts.length; i++) {
     const letter = anonVerdicts[i].letter;
@@ -209,7 +223,11 @@ function buildJudgePrompt(query, opinionsArray, reviewsArray, anonVerdicts) {
   });
 
   const opinionsBlock = opinionsArray
-    .map((op) => `### Advisor \`${op.name}\`\n\n${op.text}`)
+    .map((op) => {
+      const letter = safeAnonMap[op.name];
+      const suffix = letter ? ` (Response ${letter})` : "";
+      return `### Advisor \`${op.name}\`${suffix}\n\n${op.text}`;
+    })
     .join("\n\n---\n\n");
 
   const reviewsBlock =
@@ -231,6 +249,9 @@ function buildJudgePrompt(query, opinionsArray, reviewsArray, anonVerdicts) {
     "",
     String(query),
     "",
+    ...(hasAnonEntries
+      ? ["## Advisor Attribution Map", "", ...mappingLines, ""]
+      : []),
     "## Phase 1 — Advisor Opinions (Reference)",
     "",
     opinionsBlock,
@@ -1083,7 +1104,8 @@ export async function benchmarkChairman(opts = {}) {
       run.query,
       opinionsArray,
       reviewsArray,
-      anonVerdicts
+      anonVerdicts,
+      run.anon_map
     );
 
     onProgress(
@@ -1205,11 +1227,11 @@ export async function benchmarkChairman(opts = {}) {
       }
     }
 
-    if (validJudgeCount < 1) {
+    if (validJudgeCount < 2) {
+      const diagSuffix =
+        judgeDiagnostics.length > 0 ? `\n${judgeDiagnostics.join("\n")}` : "";
       throw new Error(
-        `Chairman benchmark aborted for "${run.run_id}": no judges produced valid non-self scores.\n${judgeDiagnostics.join(
-          "\n"
-        )}`
+        `Chairman benchmark aborted for "${run.run_id}": fewer than 2 judges produced valid non-self scores (${validJudgeCount}/${preset.models.length} valid).${diagSuffix}`
       );
     }
 

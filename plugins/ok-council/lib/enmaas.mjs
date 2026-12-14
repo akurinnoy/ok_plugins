@@ -158,11 +158,14 @@ function computeChat400Retry(errBodyText, chatOpts) {
       text
     );
 
+  const genericUnknown =
+    mentionsUnknownParam && !mentionsEffort && !mentionsStreamOptions;
+
   const dropEffort =
-    chatOpts.includeEffort && (mentionsEffort || mentionsUnknownParam);
+    chatOpts.includeEffort && (mentionsEffort || genericUnknown);
   const dropStreamOptions =
     chatOpts.includeStreamOptions &&
-    (mentionsStreamOptions || (!chatOpts.includeEffort && mentionsUnknownParam));
+    (mentionsStreamOptions || genericUnknown);
 
   if (!dropEffort && !dropStreamOptions) {
     return null;
@@ -574,6 +577,12 @@ async function consumeResponse(protocol, response, signal) {
   if (!sawSseDirective && fallbackBuffer.trim().startsWith("{")) {
     const parsed = JSON.parse(fallbackBuffer.trim());
     return parseJsonBody(protocol, parsed);
+  }
+
+  if (!sawSseDirective && fallbackBuffer.trim().length > 0) {
+    throw new Error(
+      `Unexpected non-SSE response${contentType ? ` (${contentType})` : ""}: ${fallbackBuffer.trim().slice(0, 200)}`
+    );
   }
 
   if (signal?.aborted) {

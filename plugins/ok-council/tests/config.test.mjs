@@ -216,3 +216,134 @@ test("ENMAAS_BASE_URL override, protocol validation, and BUILTIN_PRESETS immutab
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("validatePreset: rejects duplicate model.name and invalid chairman pin while accepting name/modelId/rotate", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ok-council-cfg-preset-val-"));
+  try {
+    const configPath = join(dir, "config.json");
+
+    // 1. Duplicate model.name (including whitespace-padded duplicate) throws
+    writeFileSync(
+      configPath,
+      JSON.stringify({
+        presets: {
+          dupPreset: {
+            chairman: "rotate",
+            models: [
+              {
+                name: "advisor-a",
+                modelId: "model-1",
+                provider: "p1",
+                protocol: "openai-chat",
+              },
+              {
+                name: " advisor-a ",
+                modelId: "model-2",
+                provider: "p2",
+                protocol: "openai-responses",
+              },
+            ],
+          },
+        },
+      })
+    );
+    assert.throws(
+      () => loadConfig({ configPath, env: {} }),
+      /duplicate model name "advisor-a"/i
+    );
+
+    // 2. Invalid chairman pin on custom preset throws
+    writeFileSync(
+      configPath,
+      JSON.stringify({
+        presets: {
+          badChair: {
+            chairman: "nonexistent-model",
+            models: [
+              {
+                name: "advisor-a",
+                modelId: "model-1",
+                provider: "p1",
+                protocol: "openai-chat",
+              },
+              {
+                name: "advisor-b",
+                modelId: "model-2",
+                provider: "p2",
+                protocol: "openai-chat",
+              },
+            ],
+          },
+        },
+      })
+    );
+    assert.throws(
+      () => loadConfig({ configPath, env: {} }),
+      /invalid chairman "nonexistent-model"/i
+    );
+
+    // 3. Invalid chairman override on built-in preset throws
+    writeFileSync(
+      configPath,
+      JSON.stringify({
+        presets: {
+          hosted: {
+            chairman: "claude-opus-5.5",
+          },
+        },
+      })
+    );
+    assert.throws(
+      () => loadConfig({ configPath, env: {} }),
+      /invalid chairman "claude-opus-5\.5"/i
+    );
+
+    // 4. Valid chairman pin by model.name and by model.modelId both succeed
+    writeFileSync(
+      configPath,
+      JSON.stringify({
+        presets: {
+          byName: {
+            chairman: "advisor-b",
+            models: [
+              {
+                name: "advisor-a",
+                modelId: "wire-1",
+                provider: "p1",
+                protocol: "openai-chat",
+              },
+              {
+                name: "advisor-b",
+                modelId: "wire-2",
+                provider: "p2",
+                protocol: "openai-chat",
+              },
+            ],
+          },
+          byModelId: {
+            chairman: "wire-1",
+            models: [
+              {
+                name: "advisor-a",
+                modelId: "wire-1",
+                provider: "p1",
+                protocol: "openai-chat",
+              },
+              {
+                name: "advisor-b",
+                modelId: "wire-2",
+                provider: "p2",
+                protocol: "openai-chat",
+              },
+            ],
+          },
+        },
+      })
+    );
+    const validCfg = loadConfig({ configPath, env: {} });
+    assert.equal(resolvePreset(validCfg, "byName").chairman, "advisor-b");
+    assert.equal(resolvePreset(validCfg, "byModelId").chairman, "wire-1");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -230,12 +230,32 @@ function validatePreset(presetName, rawPreset) {
     );
   }
 
+  const chairman = rawPreset.chairman.trim();
+  const seenNames = new Set();
+  const models = rawPreset.models.map((m, idx) => {
+    const normalized = validateModelSpec(presetName, m, idx);
+    if (seenNames.has(normalized.name)) {
+      throw new Error(
+        `Preset "${presetName}" contains duplicate model name "${normalized.name}"`
+      );
+    }
+    seenNames.add(normalized.name);
+    return normalized;
+  });
+
+  if (
+    chairman !== "rotate" &&
+    !models.some((m) => m.name === chairman || m.modelId === chairman)
+  ) {
+    throw new Error(
+      `Preset "${presetName}" has invalid chairman "${chairman}". Expected "rotate" or one of: ${models.map((m) => m.name).join(", ")}`
+    );
+  }
+
   return {
     name: presetName,
-    chairman: rawPreset.chairman.trim(),
-    models: rawPreset.models.map((m, idx) =>
-      validateModelSpec(presetName, m, idx)
-    ),
+    chairman,
+    models,
   };
 }
 

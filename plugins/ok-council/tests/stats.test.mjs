@@ -425,6 +425,15 @@ test("benchmarkChairman: parallel candidate synthesis, Verdict A..N anonymizatio
       }
 
       // Blind Chairman judging phase:
+      // Verify judge prompt includes Advisor Attribution Map and Response <letter> headings from run.anon_map
+      assert.match(prompt, /## Advisor Attribution Map/);
+      assert.match(prompt, /- Response A = `inkling-2-small`/);
+      assert.match(prompt, /- Response B = `muse-spark-open`/);
+      assert.match(prompt, /- Response C = `glm-5\.3`/);
+      assert.match(prompt, /### Advisor `inkling-2-small` \(Response A\)/);
+      assert.match(prompt, /### Advisor `muse-spark-open` \(Response B\)/);
+      assert.match(prompt, /### Advisor `glm-5\.3` \(Response C\)/);
+
       // Inspect which anonymized Verdict letter corresponds to each candidate marker in the prompt
       // so we can deterministically test self-vote exclusion AND clear winner ranking!
       activeJudging += 1;
@@ -1043,6 +1052,67 @@ test("benchmarkChairman: scopes multi-preset logs to latest preset, supports --r
       existsSync(benchJsonlPath),
       false,
       "Unparseable judge benchmark must not write bogus winner to chairman-benchmarks.jsonl"
+    );
+
+    // Lone surviving judge (validJudgeCount === 1) must also abort before writing to chairman-benchmarks.jsonl
+    // because self-score exclusion would leave that judge's own candidate verdict with composite: null
+    await assert.rejects(
+      () =>
+        benchmarkChairman({
+          dataRoot,
+          config,
+          runId: "council-3001-hosted",
+          apiKey: "test-key",
+          baseUrl: "https://api.enmaas.devshift.net",
+          callModelFn: async (modelSpec, prompt) => {
+            const isJudge =
+              prompt.includes("Verdict A") &&
+              prompt.includes("conflict_clarity");
+            if (!isJudge) {
+              return {
+                ok: true,
+                text: `## Where the Council Agrees\nMarker-Candidate-${modelSpec.name}`,
+                latencyMs: 10,
+              };
+            }
+            if (modelSpec.name !== "inkling-2-small") {
+              return {
+                ok: false,
+                text: "",
+                latencyMs: 10,
+                error: "HTTP 502: judge gateway error",
+              };
+            }
+            const verdictBlocks = [
+              ...prompt.matchAll(
+                /###\s*Verdict\s+([A-Z])\b[\s\S]*?Marker-Candidate-([a-z0-9.-]+)/gi
+              ),
+            ];
+            const scores = {};
+            let best = null;
+            for (const [, letter, candName] of verdictBlocks) {
+              scores[letter] = {
+                synthesis: 8,
+                conflict_clarity: 8,
+                actionability: 8,
+              };
+              if (candName !== modelSpec.name && !best) {
+                best = letter;
+              }
+            }
+            return {
+              ok: true,
+              text: `\`\`\`json\n${JSON.stringify({ scores, best })}\n\`\`\``,
+              latencyMs: 10,
+            };
+          },
+        }),
+      /fewer than 2 judges/i
+    );
+    assert.equal(
+      existsSync(benchJsonlPath),
+      false,
+      "Single valid judge benchmark (validJudgeCount === 1) must not write skewed entry to chairman-benchmarks.jsonl"
     );
 
     const makeValidBenchMock = () => async (modelSpec, prompt) => {
