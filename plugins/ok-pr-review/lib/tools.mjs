@@ -1,0 +1,851 @@
+import { execFile } from "node:child_process";
+import {
+  lstatSync,
+  readFileSync,
+  readdirSync,
+  readlinkSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
+import { dirname, isAbsolute, posix, relative, resolve, sep } from "node:path";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(execFile);
+
+const DEFAULT_MAX_READ_LINES = 300;
+const DEFAULT_MAX_BYTES = 32_768;
+const DEFAULT_MAX_SEARCH_MATCHES = 100;
+const DEFAULT_MAX_SEARCH_BYTES = 24_576;
+const DEFAULT_MAX_LIST_ENTRIES = 200;
+const RG_TIMEOUT_MS = 15_000;
+
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function isWithinRoot(realRoot, candidatePath) {
+  if (realRoot === sep) {
+    return candidatePath.startsWith(sep);
+  }
+  return candidatePath === realRoot || candidatePath.startsWith(realRoot + sep);
+}
+
+export function buildToolDefinitions(rootNames = []) {
+  if (!Array.isArray(rootNames)) {
+    throw new Error("buildToolDefinitions expects an array of root names");
+  }
+  const enumValues = rootNames.map((name) => String(name));
+
+  const rootSchema = () => ({
+    type: "string",
+    enum: [...enumValues],
+    description: "Mounted read-only root name.",
+  });
+
+  return [
+    {
+      name: "read_file",
+      description:
+        "Read numbered text lines from a file inside a mounted read-only root.",
+      parameters: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          root: rootSchema(),
+          path: {
+            type: "string",
+            description: "Relative path to the file inside root.",
+          },
+          startLine: {
+            type: "integer",
+            description: "Optional 1-based start line number (inclusive).",
+          },
+          endLine: {
+            type: "integer",
+            description: "Optional 1-based end line number (inclusive).",
+          },
+        },
+        required: ["root", "path"],
+      },
+    },
+    {
+      name: "search_code",
+      description:
+        "Search file contents inside a mounted read-only root and return path:line:content matches.",
+      parameters: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          root: rootSchema(),
+          pattern: {
+            type: "string",
+            description:
+              "Regular expression pattern (or literal text when literal=true) to search for.",
+          },
+          pathGlob: {
+            type: "string",
+            description:
+              'Optional file glob filter such as "*.ts" or "src/**/*.ts".',
+          },
+          literal: {
+            type: "boolean",
+            description:
+              "When true, treat pattern as an exact literal substring rather than a regular expression.",
+          },
+        },
+        required: ["root", "pattern"],
+      },
+    },
+    {
+      name: "list_files",
+      description:
+        "List sorted relative file paths inside a mounted read-only root (excluding .git).",
+      parameters: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          root: rootSchema(),
+          directory: {
+            type: "string",
+            description:
+              "Optional relative subdirectory inside root to list from.",
+          },
+          glob: {
+            type: "string",
+            description: 'Optional file glob filter such as "*.ts".',
+          },
+        },
+        required: ["root"],
+      },
+    },
+  ];
+}
+
+function resolveJailedPath(realRoot, relPath) {
+  if (typeof relPath !== "string" || relPath.includes("\0")) {
+    return { ok: false, error: "ERROR: invalid path" };
+  }
+  if (isAbsolute(relPath)) {
+    return { ok: false, error: "ERROR: path escapes root" };
+  }
+
+  const cand = resolve(realRoot, relPath);
+  if (!isWithinRoot(realRoot, cand)) {
+    return { ok: false, error: "ERROR: path escapes root" };
+  }
+
+  try {
+    const realCand = realpathSync(cand);
+    if (!isWithinRoot(realRoot, realCand)) {
+      return { ok: false, error: "ERROR: path escapes root" };
+    }
+    return { ok: true, exists: true, realPath: realCand };
+  } catch (err) {
+    if (err?.code !== "ENOENT") {
+      return { ok: false, error: `ERROR: ${err.message}` };
+    }
+
+    // Walk up from cand to verify neither a dangling symlink chain nor a symlinked parent escapes realRoot.
+    let probe = cand;
+    while (true) {
+      let hop = probe;
+      for (let hops = 0; hops < 40; hops += 1) {
+        try {
+          const lst = lstatSync(hop);
+          if (!lst.isSymbolicLink()) {
+            break;
+          }
+          const rawTarget = readlinkSync(hop);
+          hop = resolve(dirname(hop), rawTarget);
+          if (!isWithinRoot(realRoot, hop)) {
+            return { ok: false, error: "ERROR: path escapes root" };
+          }
+        } catch {
+          break;
+        }
+      }
+
+      try {
+        const realProbe = realpathSync(probe);
+        if (!isWithinRoot(realRoot, realProbe)) {
+          return { ok: false, error: "ERROR: path escapes root" };
+        }
+        break;
+      } catch (ancErr) {
+        if (ancErr?.code !== "ENOENT") {
+          return { ok: false, error: `ERROR: ${ancErr.message}` };
+        }
+        const parent = dirname(probe);
+        if (parent === probe) {
+          return { ok: false, error: "ERROR: path escapes root" };
+        }
+        probe = parent;
+      }
+    }
+
+    return { ok: true, exists: false, realPath: cand };
+  }
+}
+
+function validateAndCompileGlob(rawGlob) {
+  if (rawGlob.includes("\0")) {
+    return { ok: false, error: "ERROR: invalid glob pattern" };
+  }
+  const normalized = rawGlob
+    .trim()
+    .replace(/\\/g, "/")
+    .replace(/^(?:\.\/)+/, "");
+  if (normalized.length === 0) {
+    return { ok: true, empty: true };
+  }
+  if (
+    normalized.startsWith("/") ||
+    normalized.split("/").some((segment) => segment === "..")
+  ) {
+    return { ok: false, error: "ERROR: path escapes root" };
+  }
+
+  const hasSlash = normalized.includes("/");
+  const regexSource = globToRegexSource(normalized);
+  const regex = new RegExp(`^${regexSource}$`);
+
+  return {
+    ok: true,
+    empty: false,
+    normalized,
+    match(relPath, relToDir) {
+      if (!hasSlash) {
+        return regex.test(posix.basename(relPath));
+      }
+      if (regex.test(relPath)) {
+        return true;
+      }
+      if (relToDir && relToDir !== relPath && regex.test(relToDir)) {
+        return true;
+      }
+      return false;
+    },
+  };
+}
+
+function globToRegexSource(pattern) {
+  let out = "";
+  let i = 0;
+  while (i < pattern.length) {
+    const ch = pattern[i];
+    if (ch === "*") {
+      if (pattern[i + 1] === "*") {
+        if (pattern[i + 2] === "/") {
+          out += "(?:.*/)?";
+          i += 3;
+          continue;
+        }
+        out += ".*";
+        i += 2;
+        continue;
+      }
+      out += "[^/]*";
+      i += 1;
+      continue;
+    }
+    if (ch === "?") {
+      out += "[^/]";
+      i += 1;
+      continue;
+    }
+    if (ch === "[") {
+      const close = pattern.indexOf("]", i + 1);
+      if (close !== -1) {
+        let cls = pattern.slice(i + 1, close);
+        if (cls.startsWith("!")) {
+          cls = `^${cls.slice(1)}`;
+        }
+        out += `[${cls}]`;
+        i = close + 1;
+        continue;
+      }
+    }
+    if (ch === "{") {
+      const close = pattern.indexOf("}", i + 1);
+      if (close !== -1) {
+        const choices = pattern
+          .slice(i + 1, close)
+          .split(",")
+          .map((part) => globToRegexSource(part));
+        out += `(?:${choices.join("|")})`;
+        i = close + 1;
+        continue;
+      }
+    }
+    if ("\\.^$+()|{}[]".includes(ch)) {
+      out += `\\${ch}`;
+    } else {
+      out += ch;
+    }
+    i += 1;
+  }
+  return out;
+}
+
+function walkJailedFiles(realRoot, startRealDir, { followSymlinks = false } = {}) {
+  const results = [];
+  const visitedDirs = new Set([startRealDir]);
+
+  function walk(currDir) {
+    let entries;
+    try {
+      entries = readdirSync(currDir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+
+    for (const entry of entries) {
+      if (entry.name === ".git") {
+        continue;
+      }
+      if (!followSymlinks && entry.isSymbolicLink()) {
+        continue;
+      }
+      const lexicalPath = resolve(currDir, entry.name);
+      if (!isWithinRoot(realRoot, lexicalPath)) {
+        continue;
+      }
+      let realEntry;
+      try {
+        realEntry = realpathSync(lexicalPath);
+      } catch {
+        continue;
+      }
+      if (!isWithinRoot(realRoot, realEntry)) {
+        continue;
+      }
+
+      let st;
+      try {
+        st = statSync(realEntry);
+      } catch {
+        continue;
+      }
+
+      if (st.isDirectory()) {
+        if (!visitedDirs.has(realEntry)) {
+          visitedDirs.add(realEntry);
+          walk(lexicalPath);
+        }
+      } else if (st.isFile()) {
+        const relPath = relative(realRoot, lexicalPath).split(sep).join("/");
+        results.push({ relPath, realPath: realEntry });
+      }
+    }
+  }
+
+  walk(startRealDir);
+  results.sort((a, b) =>
+    a.relPath < b.relPath ? -1 : a.relPath > b.relPath ? 1 : 0
+  );
+  return results;
+}
+
+function sliceUtf8ByBytes(text, maxBytes) {
+  if (maxBytes <= 0) {
+    return "";
+  }
+  const buf = Buffer.from(text, "utf8");
+  if (buf.length <= maxBytes) {
+    return text;
+  }
+  // Avoid splitting a multi-byte UTF-8 sequence at the boundary.
+  let end = maxBytes;
+  while (end > 0 && (buf[end] & 0b1100_0000) === 0b1000_0000) {
+    end -= 1;
+  }
+  return buf.subarray(0, end).toString("utf8");
+}
+
+function formatBoundedMatches(matches, truncatedByCount, maxBytes) {
+  if (matches.length === 0) {
+    return "No matches found.";
+  }
+
+  const kept = [];
+  let usedBytes = 0;
+  let truncatedByBytes = false;
+
+  for (const line of matches) {
+    const addBytes =
+      (kept.length > 0 ? 1 : 0) + Buffer.byteLength(line, "utf8");
+    if (usedBytes + addBytes > maxBytes) {
+      truncatedByBytes = true;
+      if (kept.length === 0) {
+        kept.push(sliceUtf8ByBytes(line, Math.max(1, maxBytes - 64)));
+      }
+      break;
+    }
+    kept.push(line);
+    usedBytes += addBytes;
+  }
+
+  let body = kept.join("\n");
+  if (truncatedByCount || truncatedByBytes) {
+    const notice = `\n... [truncated: showing ${kept.length} matches]`;
+    const noticeBytes = Buffer.byteLength(notice, "utf8");
+    if (truncatedByBytes && maxBytes > noticeBytes) {
+      body = sliceUtf8ByBytes(body, maxBytes - noticeBytes);
+    }
+    return `${body}${notice}`;
+  }
+  return body;
+}
+
+function executeReadFile(realRoot, args, maxReadLines, maxBytes) {
+  if (typeof args.path !== "string" || args.path.trim().length === 0) {
+    return "ERROR: invalid path: expected a non-empty string";
+  }
+
+  let startLine = 1;
+  if (args.startLine !== undefined && args.startLine !== null) {
+    if (
+      typeof args.startLine !== "number" ||
+      !Number.isInteger(args.startLine) ||
+      args.startLine < 1
+    ) {
+      return "ERROR: invalid startLine: expected a positive integer";
+    }
+    startLine = args.startLine;
+  }
+
+  let endLine;
+  if (args.endLine !== undefined && args.endLine !== null) {
+    if (
+      typeof args.endLine !== "number" ||
+      !Number.isInteger(args.endLine) ||
+      args.endLine < 1
+    ) {
+      return "ERROR: invalid endLine: expected a positive integer";
+    }
+    endLine = args.endLine;
+  }
+
+  if (endLine !== undefined && endLine < startLine) {
+    return "ERROR: endLine must be greater than or equal to startLine";
+  }
+
+  const resolved = resolveJailedPath(realRoot, args.path);
+  if (!resolved.ok) {
+    return resolved.error;
+  }
+  if (!resolved.exists) {
+    return `ERROR: file not found: ${args.path}`;
+  }
+
+  let st;
+  try {
+    st = statSync(resolved.realPath);
+  } catch (err) {
+    return `ERROR: ${err.message}`;
+  }
+  if (!st.isFile()) {
+    return `ERROR: path is not a regular file: ${args.path}`;
+  }
+
+  let buf;
+  try {
+    buf = readFileSync(resolved.realPath);
+  } catch (err) {
+    return `ERROR: failed to read file: ${err.message}`;
+  }
+  if (buf.includes(0)) {
+    return `ERROR: binary file cannot be read as text: ${args.path}`;
+  }
+
+  const rawText = buf.toString("utf8");
+  if (rawText.length === 0) {
+    return "(empty file)";
+  }
+
+  const lines = rawText.replace(/\r?\n$/, "").split(/\r?\n/);
+  const totalLines = lines.length;
+  if (startLine > totalLines) {
+    return `(startLine ${startLine} exceeds file length of ${totalLines} lines)`;
+  }
+
+  const requestedEnd =
+    endLine !== undefined ? Math.min(endLine, totalLines) : totalLines;
+  const maxEndByLines = startLine + maxReadLines - 1;
+  const truncatedByLines = requestedEnd > maxEndByLines;
+  const effectiveEnd = Math.min(requestedEnd, maxEndByLines);
+
+  const outputLines = [];
+  let usedBytes = 0;
+  let truncatedByBytes = false;
+  let lastLineShown = startLine - 1;
+
+  for (let lineNo = startLine; lineNo <= effectiveEnd; lineNo += 1) {
+    const formatted = `L${lineNo}: ${lines[lineNo - 1]}`;
+    const lineBytes =
+      (outputLines.length > 0 ? 1 : 0) + Buffer.byteLength(formatted, "utf8");
+    if (usedBytes + lineBytes > maxBytes) {
+      truncatedByBytes = true;
+      if (outputLines.length === 0) {
+        outputLines.push(sliceUtf8ByBytes(formatted, maxBytes));
+        lastLineShown = lineNo;
+      }
+      break;
+    }
+    outputLines.push(formatted);
+    usedBytes += lineBytes;
+    lastLineShown = lineNo;
+  }
+
+  let body = outputLines.join("\n");
+  if (truncatedByLines || truncatedByBytes) {
+    const reason = truncatedByBytes
+      ? `maxBytes=${maxBytes}`
+      : `maxReadLines=${maxReadLines}`;
+    let notice = `\n... [truncated: showing lines ${startLine}-${lastLineShown} of ${totalLines} (${reason})]`;
+    if (truncatedByBytes) {
+      while (
+        outputLines.length > 1 &&
+        Buffer.byteLength(body, "utf8") + Buffer.byteLength(notice, "utf8") >
+          maxBytes
+      ) {
+        outputLines.pop();
+        lastLineShown -= 1;
+        body = outputLines.join("\n");
+        notice = `\n... [truncated: showing lines ${startLine}-${lastLineShown} of ${totalLines} (${reason})]`;
+      }
+      const noticeBytes = Buffer.byteLength(notice, "utf8");
+      if (
+        maxBytes > noticeBytes &&
+        Buffer.byteLength(body, "utf8") + noticeBytes > maxBytes
+      ) {
+        body = sliceUtf8ByBytes(body, maxBytes - noticeBytes);
+      }
+    }
+    return `${body}${notice}`;
+  }
+
+  return body;
+}
+
+function runNodeSearch(realRoot, pattern, literal, compiledGlob) {
+  let matcher;
+  if (literal) {
+    matcher = (line) => line.includes(pattern);
+  } else {
+    let regex;
+    try {
+      regex = new RegExp(pattern);
+    } catch (err) {
+      return `ERROR: invalid search pattern: ${err.message}`;
+    }
+    matcher = (line) => regex.test(line);
+  }
+
+  const files = walkJailedFiles(realRoot, realRoot);
+  const matches = [];
+  let hitMaxCount = false;
+
+  for (const file of files) {
+    if (compiledGlob && !compiledGlob.empty && !compiledGlob.match(file.relPath)) {
+      continue;
+    }
+
+    let buf;
+    try {
+      buf = readFileSync(file.realPath);
+    } catch {
+      continue;
+    }
+    if (buf.includes(0)) {
+      continue;
+    }
+
+    const rawText = buf.toString("utf8");
+    if (rawText.length === 0) {
+      continue;
+    }
+    const lines = rawText.replace(/\r?\n$/, "").split(/\r?\n/);
+    let perFileCount = 0;
+
+    for (let idx = 0; idx < lines.length; idx += 1) {
+      const line = lines[idx];
+      if (matcher(line)) {
+        if (matches.length >= DEFAULT_MAX_SEARCH_MATCHES) {
+          hitMaxCount = true;
+          break;
+        }
+        matches.push(`${file.relPath}:${idx + 1}:${line}`);
+        perFileCount += 1;
+        if (perFileCount >= DEFAULT_MAX_SEARCH_MATCHES) {
+          break;
+        }
+      }
+    }
+
+    if (hitMaxCount) {
+      break;
+    }
+  }
+
+  return formatBoundedMatches(matches, hitMaxCount, DEFAULT_MAX_SEARCH_BYTES);
+}
+
+async function executeSearchCode(realRoot, args, opts) {
+  if (typeof args.pattern !== "string" || args.pattern.length === 0) {
+    return "ERROR: invalid pattern: expected a non-empty string";
+  }
+
+  let literal = false;
+  if (args.literal !== undefined && args.literal !== null) {
+    if (typeof args.literal !== "boolean") {
+      return "ERROR: invalid literal: expected a boolean";
+    }
+    literal = args.literal;
+  }
+
+  let compiledGlob = null;
+  if (args.pathGlob !== undefined && args.pathGlob !== null) {
+    if (typeof args.pathGlob !== "string") {
+      return "ERROR: invalid pathGlob: expected a string";
+    }
+    compiledGlob = validateAndCompileGlob(args.pathGlob);
+    if (!compiledGlob.ok) {
+      return compiledGlob.error;
+    }
+  }
+
+  if (opts.forceNodeSearch) {
+    return runNodeSearch(realRoot, args.pattern, literal, compiledGlob);
+  }
+
+  const rgArgs = [
+    "--line-number",
+    "--no-heading",
+    "--color",
+    "never",
+    "--max-count",
+    String(DEFAULT_MAX_SEARCH_MATCHES),
+    "--with-filename",
+    "--hidden",
+    "--no-ignore-parent",
+    "--no-ignore-global",
+  ];
+  if (literal) {
+    rgArgs.push("--fixed-strings");
+  }
+  if (compiledGlob && !compiledGlob.empty) {
+    rgArgs.push("--glob", compiledGlob.normalized);
+  }
+  rgArgs.push("--glob", "!.git", "--glob", "!.git/**");
+  rgArgs.push("--", args.pattern, ".");
+
+  let stdout;
+  try {
+    const res = await execFileAsync(opts.rgBin, rgArgs, {
+      cwd: realRoot,
+      timeout: RG_TIMEOUT_MS,
+      maxBuffer: 8 * 1024 * 1024,
+    });
+    stdout = res.stdout;
+  } catch (err) {
+    if (err?.code === "ENOENT") {
+      return runNodeSearch(realRoot, args.pattern, literal, compiledGlob);
+    }
+    if (err?.code === 1 && !err?.killed) {
+      return "No matches found.";
+    }
+    if (err?.killed || err?.code === "ETIMEDOUT") {
+      return "ERROR: search timed out";
+    }
+    const detail = String(err?.stderr || err?.message || "rg failed").trim();
+    return `ERROR: invalid search pattern: ${detail}`;
+  }
+
+  const rawLines = stdout.replace(/\r?\n$/, "").split(/\r?\n/);
+  const matches = [];
+  let hitMaxCount = false;
+
+  for (const rawLine of rawLines) {
+    if (rawLine.length === 0) {
+      continue;
+    }
+    const normalized = rawLine.startsWith("./") ? rawLine.slice(2) : rawLine;
+    const colonIdx = normalized.indexOf(":");
+    if (colonIdx <= 0) {
+      continue;
+    }
+    const relPath = normalized.slice(0, colonIdx);
+    if (relPath === ".git" || relPath.startsWith(".git/")) {
+      continue;
+    }
+    const checked = resolveJailedPath(realRoot, relPath);
+    if (!checked.ok || !checked.exists) {
+      continue;
+    }
+    if (matches.length >= DEFAULT_MAX_SEARCH_MATCHES) {
+      hitMaxCount = true;
+      break;
+    }
+    matches.push(normalized);
+  }
+
+  return formatBoundedMatches(matches, hitMaxCount, DEFAULT_MAX_SEARCH_BYTES);
+}
+
+function executeListFiles(realRoot, args) {
+  let relDir = ".";
+  if (args.directory !== undefined && args.directory !== null) {
+    if (typeof args.directory !== "string") {
+      return "ERROR: invalid directory: expected a string";
+    }
+    if (args.directory.trim().length > 0) {
+      relDir = args.directory.trim();
+    }
+  }
+
+  let compiledGlob = null;
+  if (args.glob !== undefined && args.glob !== null) {
+    if (typeof args.glob !== "string") {
+      return "ERROR: invalid glob: expected a string";
+    }
+    compiledGlob = validateAndCompileGlob(args.glob);
+    if (!compiledGlob.ok) {
+      return compiledGlob.error;
+    }
+  }
+
+  const resolvedDir = resolveJailedPath(realRoot, relDir);
+  if (!resolvedDir.ok) {
+    return resolvedDir.error;
+  }
+  if (!resolvedDir.exists) {
+    return `ERROR: directory not found: ${relDir}`;
+  }
+
+  let st;
+  try {
+    st = statSync(resolvedDir.realPath);
+  } catch (err) {
+    return `ERROR: ${err.message}`;
+  }
+  if (!st.isDirectory()) {
+    return `ERROR: path is not a directory: ${relDir}`;
+  }
+
+  const walked = walkJailedFiles(realRoot, resolvedDir.realPath, {
+    followSymlinks: true,
+  });
+  const filtered = [];
+  for (const entry of walked) {
+    if (compiledGlob && !compiledGlob.empty) {
+      const relToSub = relative(
+        resolvedDir.realPath,
+        resolve(realRoot, entry.relPath)
+      )
+        .split(sep)
+        .join("/");
+      if (!compiledGlob.match(entry.relPath, relToSub)) {
+        continue;
+      }
+    }
+    filtered.push(entry.relPath);
+  }
+
+  if (filtered.length === 0) {
+    return "(no files found)";
+  }
+
+  if (filtered.length > DEFAULT_MAX_LIST_ENTRIES) {
+    const shown = filtered.slice(0, DEFAULT_MAX_LIST_ENTRIES).join("\n");
+    return `${shown}\n... [truncated: showing ${DEFAULT_MAX_LIST_ENTRIES} of ${filtered.length} files]`;
+  }
+
+  return filtered.join("\n");
+}
+
+export function createToolExecutor(rootsMap, opts = {}) {
+  if (!isPlainObject(rootsMap)) {
+    throw new Error("createToolExecutor expects a rootsMap object");
+  }
+
+  const realRoots = Object.create(null);
+  const rootNames = [];
+  for (const [name, rawRootPath] of Object.entries(rootsMap)) {
+    if (typeof rawRootPath !== "string" || rawRootPath.trim().length === 0) {
+      throw new Error(`Root "${name}" must have a non-empty path string`);
+    }
+    const canonical = realpathSync(rawRootPath);
+    const st = statSync(canonical);
+    if (!st.isDirectory()) {
+      throw new Error(`Root "${name}" is not a directory: ${rawRootPath}`);
+    }
+    realRoots[name] = canonical;
+    rootNames.push(name);
+  }
+
+  const maxReadLines =
+    opts?.maxReadLines !== undefined ? opts.maxReadLines : DEFAULT_MAX_READ_LINES;
+  if (
+    typeof maxReadLines !== "number" ||
+    !Number.isInteger(maxReadLines) ||
+    maxReadLines < 1
+  ) {
+    throw new Error("maxReadLines must be a positive integer");
+  }
+  const maxBytes =
+    opts?.maxBytes !== undefined ? opts.maxBytes : DEFAULT_MAX_BYTES;
+  if (typeof maxBytes !== "number" || !Number.isFinite(maxBytes) || maxBytes < 1) {
+    throw new Error("maxBytes must be a positive number");
+  }
+  const forceNodeSearch = Boolean(opts?.forceNodeSearch);
+  const rgBin =
+    typeof opts?.rgBin === "string" && opts.rgBin.length > 0 ? opts.rgBin : "rg";
+
+  const definitions = buildToolDefinitions(rootNames);
+
+  async function execute(name, rawArgs) {
+    try {
+      if (typeof name !== "string") {
+        return `ERROR: unknown tool: ${String(name)}`;
+      }
+      if (
+        name !== "read_file" &&
+        name !== "search_code" &&
+        name !== "list_files"
+      ) {
+        return `ERROR: unknown tool: ${name}`;
+      }
+      if (!isPlainObject(rawArgs)) {
+        return "ERROR: invalid arguments: expected an object";
+      }
+      if (typeof rawArgs.root !== "string" || rawArgs.root.length === 0) {
+        return "ERROR: invalid root: expected a non-empty string";
+      }
+      if (!Object.hasOwn(realRoots, rawArgs.root)) {
+        return `ERROR: unknown root: ${rawArgs.root}`;
+      }
+
+      const realRoot = realRoots[rawArgs.root];
+
+      if (name === "read_file") {
+        return executeReadFile(realRoot, rawArgs, maxReadLines, maxBytes);
+      }
+      if (name === "search_code") {
+        return await executeSearchCode(realRoot, rawArgs, {
+          forceNodeSearch,
+          rgBin,
+        });
+      }
+      return executeListFiles(realRoot, rawArgs);
+    } catch (err) {
+      return `ERROR: ${err?.message ?? String(err)}`;
+    }
+  }
+
+  return {
+    definitions,
+    execute,
+  };
+}
