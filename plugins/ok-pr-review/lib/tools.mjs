@@ -17,6 +17,8 @@ const DEFAULT_MAX_BYTES = 32_768;
 const DEFAULT_MAX_SEARCH_MATCHES = 100;
 const DEFAULT_MAX_SEARCH_BYTES = 24_576;
 const DEFAULT_MAX_LIST_ENTRIES = 200;
+const MAX_WALKED_FILES = 10_000;
+const MAX_SYMLINK_HOPS = 40;
 const RG_TIMEOUT_MS = 15_000;
 
 function isPlainObject(value) {
@@ -129,62 +131,118 @@ function resolveJailedPath(realRoot, relPath) {
     return { ok: false, error: "ERROR: path escapes root" };
   }
 
-  const cand = resolve(realRoot, relPath);
-  if (!isWithinRoot(realRoot, cand)) {
+  const lexicalCand = resolve(realRoot, relPath);
+  if (!isWithinRoot(realRoot, lexicalCand)) {
     return { ok: false, error: "ERROR: path escapes root" };
   }
 
-  try {
-    const realCand = realpathSync(cand);
-    if (!isWithinRoot(realRoot, realCand)) {
+  const queue = relPath
+    .split("/")
+    .filter((seg) => seg.length > 0 && seg !== ".");
+  let currReal = realRoot;
+  let exists = true;
+  let symlinkHops = 0;
+
+  while (queue.length > 0) {
+    const seg = queue.shift();
+    if (!seg || seg === ".") {
+      continue;
+    }
+
+    if (seg === "..") {
+      const parent = dirname(currReal);
+      if (!isWithinRoot(realRoot, parent)) {
+        return { ok: false, error: "ERROR: path escapes root" };
+      }
+      currReal = parent;
+      continue;
+    }
+
+    const nextPath = resolve(currReal, seg);
+    if (!isWithinRoot(realRoot, nextPath)) {
       return { ok: false, error: "ERROR: path escapes root" };
     }
-    return { ok: true, exists: true, realPath: realCand };
-  } catch (err) {
-    if (err?.code !== "ENOENT") {
-      return { ok: false, error: `ERROR: ${err.message}` };
+
+    if (!exists) {
+      currReal = nextPath;
+      continue;
     }
 
-    // Walk up from cand to verify neither a dangling symlink chain nor a symlinked parent escapes realRoot.
-    let probe = cand;
-    while (true) {
-      let hop = probe;
-      for (let hops = 0; hops < 40; hops += 1) {
-        try {
-          const lst = lstatSync(hop);
-          if (!lst.isSymbolicLink()) {
-            break;
-          }
-          const rawTarget = readlinkSync(hop);
-          hop = resolve(dirname(hop), rawTarget);
-          if (!isWithinRoot(realRoot, hop)) {
-            return { ok: false, error: "ERROR: path escapes root" };
-          }
-        } catch {
-          break;
-        }
+    let lst;
+    try {
+      lst = lstatSync(nextPath);
+    } catch (err) {
+      if (err?.code === "ENOENT") {
+        exists = false;
+        currReal = nextPath;
+        continue;
+      }
+      if (err?.code === "ENOTDIR") {
+        return { ok: false, error: `ERROR: path is not a directory: ${relPath}` };
+      }
+      return { ok: false, error: `ERROR: cannot access path: ${relPath}` };
+    }
+
+    if (lst.isSymbolicLink()) {
+      symlinkHops += 1;
+      if (symlinkHops > MAX_SYMLINK_HOPS) {
+        return {
+          ok: false,
+          error: `ERROR: too many symbolic link levels: ${relPath}`,
+        };
       }
 
+      let rawTarget;
       try {
-        const realProbe = realpathSync(probe);
-        if (!isWithinRoot(realRoot, realProbe)) {
-          return { ok: false, error: "ERROR: path escapes root" };
-        }
-        break;
-      } catch (ancErr) {
-        if (ancErr?.code !== "ENOENT") {
-          return { ok: false, error: `ERROR: ${ancErr.message}` };
-        }
-        const parent = dirname(probe);
-        if (parent === probe) {
-          return { ok: false, error: "ERROR: path escapes root" };
-        }
-        probe = parent;
+        rawTarget = readlinkSync(nextPath);
+      } catch {
+        return { ok: false, error: `ERROR: cannot read symlink: ${relPath}` };
       }
+
+      if (isAbsolute(rawTarget)) {
+        const resolvedAbs = resolve(rawTarget);
+        if (!isWithinRoot(realRoot, resolvedAbs)) {
+          return { ok: false, error: "ERROR: path escapes root" };
+        }
+        const relFromRoot = relative(realRoot, resolvedAbs);
+        currReal = realRoot;
+        const targetSegs = relFromRoot
+          .split(sep)
+          .filter((part) => part.length > 0 && part !== ".");
+        queue.unshift(...targetSegs);
+      } else {
+        const targetSegs = rawTarget
+          .split("/")
+          .filter((part) => part.length > 0 && part !== ".");
+        queue.unshift(...targetSegs);
+      }
+      continue;
     }
 
-    return { ok: true, exists: false, realPath: cand };
+    if (queue.length > 0 && !lst.isDirectory()) {
+      return { ok: false, error: `ERROR: path is not a directory: ${relPath}` };
+    }
+
+    currReal = nextPath;
   }
+
+  if (!isWithinRoot(realRoot, currReal)) {
+    return { ok: false, error: "ERROR: path escapes root" };
+  }
+
+  if (exists) {
+    try {
+      const canonical = realpathSync(currReal);
+      if (!isWithinRoot(realRoot, canonical)) {
+        return { ok: false, error: "ERROR: path escapes root" };
+      }
+      currReal = canonical;
+    } catch {
+      return { ok: false, error: `ERROR: cannot resolve path: ${relPath}` };
+    }
+  }
+
+  return { ok: true, exists, realPath: currReal };
 }
 
 function validateAndCompileGlob(rawGlob) {
@@ -289,9 +347,24 @@ function globToRegexSource(pattern) {
 
 function walkJailedFiles(realRoot, startRealDir, { followSymlinks = false } = {}) {
   const results = [];
-  const visitedDirs = new Set([startRealDir]);
+  const activeDirs = new Set([realRoot]);
+  let anc = startRealDir;
+  while (isWithinRoot(realRoot, anc)) {
+    activeDirs.add(anc);
+    if (anc === realRoot) {
+      break;
+    }
+    const parent = dirname(anc);
+    if (parent === anc) {
+      break;
+    }
+    anc = parent;
+  }
 
   function walk(currDir) {
+    if (results.length >= MAX_WALKED_FILES) {
+      return;
+    }
     let entries;
     try {
       entries = readdirSync(currDir, { withFileTypes: true });
@@ -301,6 +374,9 @@ function walkJailedFiles(realRoot, startRealDir, { followSymlinks = false } = {}
     entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 
     for (const entry of entries) {
+      if (results.length >= MAX_WALKED_FILES) {
+        return;
+      }
       if (entry.name === ".git") {
         continue;
       }
@@ -329,9 +405,13 @@ function walkJailedFiles(realRoot, startRealDir, { followSymlinks = false } = {}
       }
 
       if (st.isDirectory()) {
-        if (!visitedDirs.has(realEntry)) {
-          visitedDirs.add(realEntry);
-          walk(lexicalPath);
+        if (!activeDirs.has(realEntry)) {
+          activeDirs.add(realEntry);
+          try {
+            walk(lexicalPath);
+          } finally {
+            activeDirs.delete(realEntry);
+          }
         }
       } else if (st.isFile()) {
         const relPath = relative(realRoot, lexicalPath).split(sep).join("/");
@@ -388,10 +468,24 @@ function formatBoundedMatches(matches, truncatedByCount, maxBytes) {
 
   let body = kept.join("\n");
   if (truncatedByCount || truncatedByBytes) {
-    const notice = `\n... [truncated: showing ${kept.length} matches]`;
-    const noticeBytes = Buffer.byteLength(notice, "utf8");
-    if (truncatedByBytes && maxBytes > noticeBytes) {
-      body = sliceUtf8ByBytes(body, maxBytes - noticeBytes);
+    let notice = `\n... [truncated: showing ${kept.length} matches]`;
+    if (truncatedByBytes) {
+      while (
+        kept.length > 1 &&
+        Buffer.byteLength(body, "utf8") + Buffer.byteLength(notice, "utf8") >
+          maxBytes
+      ) {
+        kept.pop();
+        body = kept.join("\n");
+        notice = `\n... [truncated: showing ${kept.length} matches]`;
+      }
+      const noticeBytes = Buffer.byteLength(notice, "utf8");
+      if (
+        maxBytes > noticeBytes &&
+        Buffer.byteLength(body, "utf8") + noticeBytes > maxBytes
+      ) {
+        body = sliceUtf8ByBytes(body, maxBytes - noticeBytes);
+      }
     }
     return `${body}${notice}`;
   }
@@ -567,7 +661,6 @@ function runNodeSearch(realRoot, pattern, literal, compiledGlob) {
       continue;
     }
     const lines = rawText.replace(/\r?\n$/, "").split(/\r?\n/);
-    let perFileCount = 0;
 
     for (let idx = 0; idx < lines.length; idx += 1) {
       const line = lines[idx];
@@ -577,10 +670,6 @@ function runNodeSearch(realRoot, pattern, literal, compiledGlob) {
           break;
         }
         matches.push(`${file.relPath}:${idx + 1}:${line}`);
-        perFileCount += 1;
-        if (perFileCount >= DEFAULT_MAX_SEARCH_MATCHES) {
-          break;
-        }
       }
     }
 
@@ -626,7 +715,7 @@ async function executeSearchCode(realRoot, args, opts) {
     "--color",
     "never",
     "--max-count",
-    String(DEFAULT_MAX_SEARCH_MATCHES),
+    String(DEFAULT_MAX_SEARCH_MATCHES + 1),
     "--with-filename",
     "--hidden",
     "--no-ignore-parent",

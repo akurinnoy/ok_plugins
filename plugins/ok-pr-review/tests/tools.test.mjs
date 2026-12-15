@@ -69,6 +69,11 @@ function createTestWorkspace() {
   symlinkSync("../nonexistent-outside.txt", join(prDir, "dangling-escape.txt"));
   // Chained dangling symlink -> dangling-escape.txt -> ../nonexistent-outside.txt
   symlinkSync("dangling-escape.txt", join(prDir, "chained-dangling-escape.txt"));
+  // Symlink inside root targeting an escaping directory symlink + missing leaf
+  symlinkSync("evil-dir-link/missing.txt", join(prDir, "probe-evil-missing.txt"));
+  // Escaping parent symlink + symlink targeting sub-escape/missing-outside.txt
+  symlinkSync("..", join(prDir, "sub-escape"));
+  symlinkSync("sub-escape/missing-outside.txt", join(prDir, "probe-parent-missing.txt"));
   // Self-referential directory symlink inside root -> .
   symlinkSync(".", join(prDir, "loop-dir"));
   // Safe internal symlink -> src/alpha.ts
@@ -314,6 +319,27 @@ test("jail enforcement rejects unknown roots, ../ traversal, prefix-collision ro
       path: "chained-dangling-escape.txt",
     });
     assert.match(chainedDanglingEscape, /^ERROR:.*path escapes root/);
+
+    // 8. Child segment appended to an escaping file symlink (must not leak ENOTDIR or host path)
+    const fileSymlinkChild = await executor.execute("read_file", {
+      root: "pr",
+      path: "escape-link.txt/foo",
+    });
+    assert.match(fileSymlinkChild, /^ERROR:.*path escapes root/);
+    assert.doesNotMatch(fileSymlinkChild, /ENOTDIR/);
+
+    // 9. Symlink inside root targeting escaping dir symlink + missing leaf (no existence oracle)
+    const probeEvilMissing = await executor.execute("read_file", {
+      root: "pr",
+      path: "probe-evil-missing.txt",
+    });
+    assert.match(probeEvilMissing, /^ERROR:.*path escapes root/);
+
+    const probeParentMissing = await executor.execute("read_file", {
+      root: "pr",
+      path: "probe-parent-missing.txt",
+    });
+    assert.match(probeParentMissing, /^ERROR:.*path escapes root/);
   } finally {
     ws.cleanup();
   }
@@ -383,6 +409,59 @@ test("search_code finds regex and literal matches via rg and forceNodeSearch fal
       });
       assert.doesNotMatch(secretOut, /forbidden/);
     }
+
+    // Truncation caps: >100 matches in a SINGLE file and >24 KB byte cap (both rg and node modes)
+    const capDir = join(ws.root, "search-caps");
+    mkdirSync(capDir, { recursive: true });
+    const manyMatchLines = Array.from(
+      { length: 120 },
+      (_, idx) => `SINGLE_FILE_MATCH_${idx + 1}`
+    ).join("\n");
+    writeFileSync(join(capDir, "many.txt"), `${manyMatchLines}\n`);
+
+    const wideMatchLines = Array.from(
+      { length: 60 },
+      (_, idx) => `WIDE_BYTE_MATCH_${idx + 1}_${"W".repeat(500)}`
+    ).join("\n");
+    writeFileSync(join(capDir, "wide.txt"), `${wideMatchLines}\n`);
+
+    for (const [capLabel, capExec] of [
+      ["rg", createToolExecutor({ cap: capDir })],
+      ["node", createToolExecutor({ cap: capDir }, { forceNodeSearch: true })],
+    ]) {
+      const countCapOut = await capExec.execute("search_code", {
+        root: "cap",
+        pattern: "SINGLE_FILE_MATCH_",
+      });
+      const countCapLines = countCapOut.split("\n");
+      const matchEntries = countCapLines.filter(
+        (line) => !line.startsWith("...")
+      );
+      assert.equal(
+        matchEntries.length,
+        100,
+        `Expected 100 matches in mode=${capLabel}`
+      );
+      assert.match(
+        countCapOut,
+        /\.\.\. \[truncated: showing 100 matches\]/,
+        `Expected 100-match truncation notice in mode=${capLabel}`
+      );
+
+      const byteCapOut = await capExec.execute("search_code", {
+        root: "cap",
+        pattern: "WIDE_BYTE_MATCH_",
+      });
+      assert.match(
+        byteCapOut,
+        /\.\.\. \[truncated:/,
+        `Expected 24KB truncation notice in mode=${capLabel}`
+      );
+      assert.ok(
+        Buffer.byteLength(byteCapOut, "utf8") <= 24_576,
+        `Expected <= 24576 bytes in mode=${capLabel}, got ${Buffer.byteLength(byteCapOut, "utf8")}`
+      );
+    }
   } finally {
     ws.cleanup();
   }
@@ -415,6 +494,23 @@ test("list_files returns sorted relative paths excluding .git/ and escaping syml
       glob: "*.md",
     });
     assert.equal(globFiles, "README.md");
+
+    // Internal directory symlink sorting alphabetically before real target ("alias" -> "src")
+    // must NOT hide canonical files under "src/"
+    symlinkSync("src", join(ws.prDir, "alias"));
+    const withAliasAll = await executor.execute("list_files", { root: "pr" });
+    assert.ok(
+      withAliasAll.split("\n").includes("src/alpha.ts"),
+      `Expected src/alpha.ts in list_files output, got:\n${withAliasAll}`
+    );
+    const withAliasSrcGlob = await executor.execute("list_files", {
+      root: "pr",
+      glob: "src/**",
+    });
+    assert.deepEqual(withAliasSrcGlob.split("\n"), [
+      "src/alpha.ts",
+      "src/nested/beta.ts",
+    ]);
 
     // 250 files -> capped at 200 entries
     const bulkDir = join(ws.root, "bulk");
