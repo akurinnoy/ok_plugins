@@ -7,8 +7,10 @@ import { describe, it } from "node:test";
 import { BUILTIN_PRESETS } from "../lib/config.mjs";
 import {
   COMMENT_STYLE_RULES,
+  buildCrossCheckPrompt,
   buildDraftPrompt,
   buildSummaryPrompt,
+  buildVerifyClaimPrompt,
   extractTrailingJson,
   isDocsOnlyFileList,
 } from "../lib/prompts.mjs";
@@ -870,6 +872,242 @@ describe("runFullPipeline & runLearnRepoStage", () => {
       });
       assert.equal(merged.action, "merged-preview");
       assert.ok(existsSync(merged.filePath));
+    } finally {
+      fx.cleanup();
+    }
+  });
+});
+
+describe("Fix Round 1 regressions", () => {
+  it("Finding 1: extractTrailingJson keeps inline json fences and prose-only stages keep trailing json fences verbatim", async () => {
+    const inlineExample = [
+      "## Payload Example",
+      "",
+      '```json\n{"apiVersion":"v1","kind":"ConfigMap"}\n```',
+      "",
+      "Ensure this ConfigMap is reconciled on startup.",
+    ].join("\n");
+
+    const extracted = extractTrailingJson(inlineExample);
+    assert.equal(extracted.data, null);
+    assert.equal(extracted.markdown, inlineExample);
+
+    const fx = makeFixture();
+    try {
+      writeFileSync(
+        join(fx.repoDir, "42-review.md"),
+        "## Review\n\nSTANDARD_REVIEW_COMPLETE: owner/repo#42\n",
+        "utf8"
+      );
+
+      const trailingSnippet = [
+        "## Example CRD Fragment",
+        "",
+        '```json\n{"spec":{"replicas":3}}\n```',
+      ].join("\n");
+
+      const deepRes = await runDeepReviewStage({
+        pr: fx.pr,
+        preset: BUILTIN_PRESETS.default,
+        dataRoot: fx.root,
+        repoDir: fx.repoDir,
+        rawDir: fx.rawDir,
+        checkouts: fx.checkouts,
+        queryFn: async (modelSpec) => okReply(modelSpec, trailingSnippet),
+      });
+      assert.match(readFileSync(deepRes.filePath, "utf8"), /"replicas":3/);
+
+      const impactRes = await runImpactStage({
+        pr: fx.pr,
+        preset: BUILTIN_PRESETS.default,
+        dataRoot: fx.root,
+        repoDir: fx.repoDir,
+        rawDir: fx.rawDir,
+        checkouts: fx.checkouts,
+        queryFn: async (modelSpec) => okReply(modelSpec, trailingSnippet),
+      });
+      assert.match(readFileSync(impactRes.filePath, "utf8"), /"replicas":3/);
+
+      const profileRes = await runLearnRepoStage({
+        repo: { owner: "owner", repo: "repo" },
+        preset: BUILTIN_PRESETS.default,
+        dataRoot: fx.root,
+        repoDir: fx.repoDir,
+        repoContext: { readmeText: "# Repo" },
+        flags: { mode: "regenerate" },
+        queryFn: async (modelSpec) => okReply(modelSpec, trailingSnippet),
+      });
+      assert.match(readFileSync(profileRes.filePath, "utf8"), /"replicas":3/);
+    } finally {
+      fx.cleanup();
+    }
+  });
+
+  it("Finding 2: runReviewStage uses Promise.allSettled on throwing reviewers and prepends degraded-ensemble note only for multi-reviewer presets", async () => {
+    const fx = makeFixture();
+    try {
+      const res = await runReviewStage({
+        pr: fx.pr,
+        preset: BUILTIN_PRESETS.default,
+        dataRoot: fx.root,
+        repoDir: fx.repoDir,
+        rawDir: fx.rawDir,
+        checkouts: fx.checkouts,
+        queryFn: async (modelSpec) => {
+          if (modelSpec.name === "claude-opus-5.5") {
+            throw new Error("socket hang up");
+          }
+          if (modelSpec.name === "gpt-6.2-astra") {
+            return failReply(modelSpec, "HTTP 503");
+          }
+          return okReply(
+            modelSpec,
+            '## Findings\n\nOne warning.\n\n```json\n{"verdict":"comment","criticalCount":0,"warningCount":1,"suggestionCount":0}\n```'
+          );
+        },
+      });
+
+      assert.equal(res.degraded, true);
+      const degradedBody = readFileSync(res.filePath, "utf8");
+      assert.match(degradedBody, /Degraded ensemble review \(1\/3 reviewers succeeded/i);
+      assert.match(degradedBody.trim(), /STANDARD_REVIEW_COMPLETE: owner\/repo#42$/);
+
+      const singleRes = await runReviewStage({
+        pr: fx.pr,
+        preset: BUILTIN_PRESETS.anthropic,
+        dataRoot: fx.root,
+        repoDir: fx.repoDir,
+        rawDir: fx.rawDir,
+        checkouts: fx.checkouts,
+        queryFn: async (modelSpec) =>
+          okReply(
+            modelSpec,
+            '## Single\n\nClean.\n\n```json\n{"verdict":"approve","criticalCount":0,"warningCount":0,"suggestionCount":0}\n```'
+          ),
+      });
+      assert.equal(singleRes.degraded, false);
+      assert.doesNotMatch(readFileSync(singleRes.filePath, "utf8"), /Degraded ensemble review/i);
+    } finally {
+      fx.cleanup();
+    }
+  });
+
+  it("Finding 3: split-claims preserves 1-element bare JSON arrays wrapped in surrounding prose", async () => {
+    const fx = makeFixture();
+    try {
+      writeFileSync(
+        join(fx.repoDir, "42-comment.md"),
+        "## 1. Timeout\n**File:** `pkg/reconciler.go:11`\n\nSets a 5 second timeout.\n",
+        "utf8"
+      );
+
+      const res = await runFactCheckStage({
+        pr: fx.pr,
+        preset: BUILTIN_PRESETS.default,
+        dataRoot: fx.root,
+        repoDir: fx.repoDir,
+        rawDir: fx.rawDir,
+        checkouts: fx.checkouts,
+        queryFn: async (modelSpec, _prompt, qOpts) => {
+          if (qOpts?.stage === "split-claims") {
+            return okReply(
+              modelSpec,
+              'Extracted claims:\n[{"id":"c1-1","comment":"1. Timeout","quote":"Sets a 5 second timeout.","kind":"pr-code"}]\nDone.'
+            );
+          }
+          if (qOpts?.stage === "verify-claim") {
+            return okReply(
+              modelSpec,
+              '{"id":"c1-1","verdict":"CONFIRMED","evidence":"pr:pkg/reconciler.go:11","correction":""}'
+            );
+          }
+          throw new Error(`Unexpected stage ${qOpts?.stage}`);
+        },
+      });
+
+      assert.equal(res.claimsTotal, 1);
+      assert.equal(res.confirmed, 1);
+    } finally {
+      fx.cleanup();
+    }
+  });
+
+  it("Finding 4: fact-check prompts name exact relative artifact paths and cross-check runs on Pass-1 UNVERIFIED claims", async () => {
+    const claim = {
+      id: "c1-1",
+      comment: "1. Discussion claim",
+      quote: "Author noted in PR comments that retries are disabled.",
+      kind: "discussion",
+    };
+    const verifyPrompt = buildVerifyClaimPrompt({
+      pr: { owner: "owner", repo: "repo", number: 42 },
+      claim,
+      commentDraftText: "Draft",
+    });
+    const crossPrompt = buildCrossCheckPrompt({
+      pr: { owner: "owner", repo: "repo", number: 42 },
+      claim,
+      pass1Result: { verdict: "UNVERIFIED", evidence: "timeout" },
+      commentDraftText: "Draft",
+    });
+
+    for (const p of [verifyPrompt, crossPrompt]) {
+      assert.match(p, /42-linked-context\.md/);
+      assert.match(p, /42-raw\/metadata\.json/);
+      assert.match(p, /42-raw\/overview\.txt/);
+      assert.match(p, /42-raw\/comments\.txt/);
+      assert.match(p, /42-raw\/inline-comments\.json/);
+      assert.match(p, /42-raw\/commits\.json/);
+      assert.match(p, /42-raw/);
+    }
+
+    const fx = makeFixture();
+    let crossCheckCalled = false;
+    try {
+      writeFileSync(
+        join(fx.repoDir, "42-comment.md"),
+        "## 1. Discussion claim\n**General**\n\nAuthor noted in PR comments that retries are disabled.\n",
+        "utf8"
+      );
+
+      const res = await runFactCheckStage({
+        pr: fx.pr,
+        preset: BUILTIN_PRESETS.default,
+        dataRoot: fx.root,
+        repoDir: fx.repoDir,
+        rawDir: fx.rawDir,
+        checkouts: fx.checkouts,
+        queryFn: async (modelSpec, _prompt, qOpts) => {
+          if (qOpts?.stage === "split-claims") {
+            return okReply(modelSpec, JSON.stringify({ claims: [claim] }));
+          }
+          if (qOpts?.stage === "verify-claim") {
+            return failReply(modelSpec, "Timeout on pass 1");
+          }
+          if (qOpts?.stage === "cross-check") {
+            crossCheckCalled = true;
+            return okReply(
+              modelSpec,
+              '{"id":"c1-1","verdict":"CONFIRMED","evidence":"artifacts:42-raw/comments.txt:8","correction":""}'
+            );
+          }
+          if (qOpts?.stage === "apply-facts") {
+            return okReply(
+              modelSpec,
+              '## 1. Discussion claim\n**General**\n\nAuthor noted in PR comments that retries are disabled.\n\n```json\n{"inlineComments":0,"generalComments":1,"corrected":0,"dropped":0}\n```'
+            );
+          }
+          throw new Error(`Unexpected stage ${qOpts?.stage}`);
+        },
+      });
+
+      assert.equal(crossCheckCalled, true);
+      assert.equal(res.needHuman, 1);
+      const report = readFileSync(res.reportPath, "utf8");
+      const humanSection = report.split(/Needs a human decision/)[1] ?? "";
+      assert.match(humanSection, /c1-1/);
+      assert.match(humanSection, /CONFIRMED/);
+      assert.match(humanSection, /42-raw\/comments\.txt:8/);
     } finally {
       fx.cleanup();
     }

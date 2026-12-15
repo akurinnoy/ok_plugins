@@ -119,25 +119,40 @@ function extractJsonPayload(text) {
   if (typeof text !== "string") {
     return null;
   }
-  const objStart = text.indexOf("{");
-  const objEnd = text.lastIndexOf("}");
-  if (objStart !== -1 && objEnd > objStart) {
+
+  const fenceMatches = [...text.matchAll(/```json\b\s*([\s\S]*?)```/gi)];
+  for (let i = fenceMatches.length - 1; i >= 0; i -= 1) {
     try {
-      return JSON.parse(text.slice(objStart, objEnd + 1));
+      const parsed = JSON.parse(fenceMatches[i][1].trim());
+      if (parsed !== null && typeof parsed === "object") {
+        return parsed;
+      }
     } catch {
-      // Fall through
+      // Try earlier fence or bare delimiters below.
     }
   }
+
+  const trySlice = (start, end) => {
+    if (start === -1 || end <= start) {
+      return null;
+    }
+    try {
+      const parsed = JSON.parse(text.slice(start, end + 1));
+      return parsed !== null && typeof parsed === "object" ? parsed : null;
+    } catch {
+      return null;
+    }
+  };
+
   const arrStart = text.indexOf("[");
   const arrEnd = text.lastIndexOf("]");
-  if (arrStart !== -1 && arrEnd > arrStart) {
-    try {
-      return JSON.parse(text.slice(arrStart, arrEnd + 1));
-    } catch {
-      // Fall through
-    }
+  const objStart = text.indexOf("{");
+  const objEnd = text.lastIndexOf("}");
+
+  if (arrStart !== -1 && (objStart === -1 || arrStart < objStart)) {
+    return trySlice(arrStart, arrEnd) ?? trySlice(objStart, objEnd);
   }
-  return null;
+  return trySlice(objStart, objEnd) ?? trySlice(arrStart, arrEnd);
 }
 
 async function mapWithConcurrency(items, limit, worker) {
@@ -304,16 +319,24 @@ export async function runReviewStage(ctx) {
   });
 
   const reviewers = ctx.preset.reviewers;
-  const rawResults = await Promise.all(
+  const settledResults = await Promise.allSettled(
     reviewers.map((spec) =>
-      queryFn(spec, prompt, { stage: "review", toolExecutor })
+      Promise.resolve().then(() =>
+        queryFn(spec, prompt, { stage: "review", toolExecutor })
+      )
     )
   );
 
   const succeeded = [];
   const errors = [];
   for (let i = 0; i < reviewers.length; i += 1) {
-    const r = rawResults[i];
+    const settled = settledResults[i];
+    if (settled.status === "rejected") {
+      const errMsg = settled.reason?.message ?? String(settled.reason);
+      errors.push(`${reviewers[i].name}: ${errMsg}`);
+      continue;
+    }
+    const r = settled.value;
     const modelName = r?.model || reviewers[i].name;
     if (r?.ok && typeof r.content === "string" && r.content.trim().length > 0) {
       const cleaned = extractTrailingJson(r.content).markdown || r.content.trim();
@@ -336,18 +359,27 @@ export async function runReviewStage(ctx) {
   }
 
   let degraded = succeeded.length < reviewers.length;
+  let reconcileFailure = "";
   let finalRaw = succeeded[0].content;
 
   if (succeeded.length >= 2) {
-    const reconcileRes = await queryFn(
-      ctx.preset.synthesis,
-      buildReconcilePrompt({ pr: ctx.pr, reviews: succeeded }),
-      { stage: "reconcile" }
-    );
+    let reconcileRes = null;
+    try {
+      reconcileRes = await queryFn(
+        ctx.preset.synthesis,
+        buildReconcilePrompt({ pr: ctx.pr, reviews: succeeded }),
+        { stage: "reconcile" }
+      );
+    } catch (err) {
+      reconcileFailure = `reconcile threw: ${err?.message ?? String(err)}`;
+    }
     if (reconcileRes?.ok && reconcileRes.content.trim().length > 0) {
       finalRaw = reconcileRes.content;
     } else {
       degraded = true;
+      if (!reconcileFailure) {
+        reconcileFailure = `reconcile failed: ${reconcileRes?.error || "empty response"}`;
+      }
       finalRaw = succeeded
         .map((s) => `## Review (${s.model})\n\n${extractTrailingJson(s.content).markdown}`)
         .join("\n\n---\n\n");
@@ -355,7 +387,13 @@ export async function runReviewStage(ctx) {
   }
 
   const { markdown, data } = extractTrailingJson(finalRaw);
-  const bodyWithMarker = ensureReviewCompleteMarker(markdown || finalRaw, ctx.pr);
+  let reviewBody = (markdown || finalRaw).trim();
+  if (reviewers.length > 1 && degraded) {
+    const details = [...errors, reconcileFailure].filter(Boolean).join("; ");
+    const degradedBanner = `> **Note:** Degraded ensemble review (${succeeded.length}/${reviewers.length} reviewers succeeded${details ? `; ${details}` : ""}).`;
+    reviewBody = `${degradedBanner}\n\n${reviewBody}`;
+  }
+  const bodyWithMarker = ensureReviewCompleteMarker(reviewBody, ctx.pr);
   writeFileSync(paths.reviewPath, bodyWithMarker, "utf8");
 
   return {
@@ -401,8 +439,7 @@ export async function runDeepReviewStage(ctx) {
     throw new Error(`Deep-review stage failed (${res.model}): ${res.error}`);
   }
 
-  const { markdown } = extractTrailingJson(res.content);
-  writeFileSync(paths.deepReviewPath, `${(markdown || res.content).trim()}\n`, "utf8");
+  writeFileSync(paths.deepReviewPath, `${res.content.trim()}\n`, "utf8");
   return { filePath: paths.deepReviewPath };
 }
 
@@ -450,8 +487,7 @@ export async function runImpactStage(ctx) {
     throw new Error(`Impact stage failed (${res.model}): ${res.error}`);
   }
 
-  const { markdown } = extractTrailingJson(res.content);
-  writeFileSync(paths.impactPath, `${(markdown || res.content).trim()}\n`, "utf8");
+  writeFileSync(paths.impactPath, `${res.content.trim()}\n`, "utf8");
   return { filePath: paths.impactPath, skippedDocsOnly: false };
 }
 
@@ -631,25 +667,30 @@ export async function runFactCheckStage(ctx) {
         ? ctx.preset.verifyCode
         : ctx.preset.mechanical;
 
-      const res = await queryFn(
-        verifierSpec,
-        buildVerifyClaimPrompt({
-          pr: ctx.pr,
-          claim: normalized,
-          commentDraftText,
-          checkoutsMd,
-          linkedContextText,
-        }),
-        { stage: "verify-claim", toolExecutor }
-      );
-      const parsed = res.ok ? extractJsonPayload(res.content) : null;
+      let res;
+      try {
+        res = await queryFn(
+          verifierSpec,
+          buildVerifyClaimPrompt({
+            pr: ctx.pr,
+            claim: normalized,
+            commentDraftText,
+            checkoutsMd,
+            linkedContextText,
+          }),
+          { stage: "verify-claim", toolExecutor }
+        );
+      } catch (err) {
+        res = { ok: false, error: err?.message ?? String(err) };
+      }
+      const parsed = res?.ok ? extractJsonPayload(res.content) : null;
       const verdict = String(parsed?.verdict ?? "").toUpperCase();
-      if (!res.ok || !VALID_CLAIM_VERDICTS.has(verdict)) {
+      if (!res?.ok || !VALID_CLAIM_VERDICTS.has(verdict)) {
         return {
           ...normalized,
           pass1: {
             verdict: "UNVERIFIED",
-            evidence: res.error || "Unparseable verification output",
+            evidence: res?.error || "Unparseable verification output",
             correction: "",
             model: verifierSpec.name,
           },
@@ -668,8 +709,7 @@ export async function runFactCheckStage(ctx) {
   );
 
   const toCrossCheck = pass1Items.filter(
-    (item) =>
-      item.pass1.verdict !== "CONFIRMED" && item.pass1.verdict !== "UNVERIFIED"
+    (item) => item.pass1.verdict !== "CONFIRMED"
   );
   const pass2ById = new Map();
 
@@ -677,28 +717,33 @@ export async function runFactCheckStage(ctx) {
     toCrossCheck,
     FACT_CHECK_CONCURRENCY,
     async (item) => {
-      const res = await queryFn(
-        ctx.preset.crossChecker,
-        buildCrossCheckPrompt({
-          pr: ctx.pr,
-          claim: {
-            id: item.id,
-            comment: item.comment,
-            quote: item.quote,
-            kind: item.kind,
-          },
-          pass1Result: item.pass1,
-          commentDraftText,
-          checkoutsMd,
-          linkedContextText,
-        }),
-        { stage: "cross-check", toolExecutor }
-      );
-      const parsed = res.ok ? extractJsonPayload(res.content) : null;
+      let res;
+      try {
+        res = await queryFn(
+          ctx.preset.crossChecker,
+          buildCrossCheckPrompt({
+            pr: ctx.pr,
+            claim: {
+              id: item.id,
+              comment: item.comment,
+              quote: item.quote,
+              kind: item.kind,
+            },
+            pass1Result: item.pass1,
+            commentDraftText,
+            checkoutsMd,
+            linkedContextText,
+          }),
+          { stage: "cross-check", toolExecutor }
+        );
+      } catch (err) {
+        res = { ok: false, error: err?.message ?? String(err) };
+      }
+      const parsed = res?.ok ? extractJsonPayload(res.content) : null;
       const verdict = String(parsed?.verdict ?? "").toUpperCase();
       pass2ById.set(item.id, {
-        verdict: res.ok && VALID_CLAIM_VERDICTS.has(verdict) ? verdict : "UNVERIFIED",
-        evidence: String(parsed?.evidence ?? res.error ?? ""),
+        verdict: res?.ok && VALID_CLAIM_VERDICTS.has(verdict) ? verdict : "UNVERIFIED",
+        evidence: String(parsed?.evidence ?? res?.error ?? ""),
         correction: String(parsed?.correction ?? ""),
         model: ctx.preset.crossChecker.name,
       });
@@ -706,10 +751,13 @@ export async function runFactCheckStage(ctx) {
   );
 
   const verifiedClaims = pass1Items.map((item) => {
-    if (item.pass1.verdict === "CONFIRMED" || item.pass1.verdict === "UNVERIFIED") {
-      return { ...item, pass2: null, finalVerdict: item.pass1.verdict };
+    if (item.pass1.verdict === "CONFIRMED") {
+      return { ...item, pass2: null, finalVerdict: "CONFIRMED" };
     }
-    const pass2 = pass2ById.get(item.id);
+    const pass2 = pass2ById.get(item.id) ?? null;
+    if (item.pass1.verdict === "UNVERIFIED") {
+      return { ...item, pass2, finalVerdict: "UNVERIFIED" };
+    }
     if (!pass2 || pass2.verdict === "UNVERIFIED") {
       return { ...item, pass2, finalVerdict: "UNVERIFIED" };
     }
@@ -926,8 +974,7 @@ export async function runLearnRepoStage(ctx) {
     throw new Error(`Learn-repo stage failed (${res.model}): ${res.error}`);
   }
 
-  const { markdown } = extractTrailingJson(res.content);
-  const content = `${(markdown || res.content).trim()}\n`;
+  const content = `${res.content.trim()}\n`;
 
   if (hasExisting && mode === "merge") {
     const previewPath = join(paths.repoDir, "profile.merged.md");

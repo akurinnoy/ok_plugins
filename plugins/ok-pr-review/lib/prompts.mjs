@@ -27,19 +27,21 @@ export function extractTrailingJson(text) {
   const matches = [...text.matchAll(fenceRe)];
   if (matches.length > 0) {
     const last = matches[matches.length - 1];
-    const candidate = last[1].trim();
-    try {
-      const parsed = JSON.parse(candidate);
-      if (parsed !== null && typeof parsed === "object") {
-        const before = text.slice(0, last.index);
-        const after = text.slice(last.index + last[0].length);
-        return {
-          markdown: `${before}${after}`.trim(),
-          data: parsed,
-        };
+    const before = text.slice(0, last.index);
+    const after = text.slice(last.index + last[0].length);
+    if (after.trim().length === 0) {
+      const candidate = last[1].trim();
+      try {
+        const parsed = JSON.parse(candidate);
+        if (parsed !== null && typeof parsed === "object") {
+          return {
+            markdown: before.trim(),
+            data: parsed,
+          };
+        }
+      } catch {
+        // Fall through if the trailing json fence was invalid JSON.
       }
-    } catch {
-      // Fall through if the last json fence was invalid JSON.
     }
   }
 
@@ -89,18 +91,25 @@ function prLabel(pr) {
   return `${pr?.owner ?? "unknown"}/${pr?.repo ?? "unknown"}#${pr?.number ?? 0}`;
 }
 
-function toolGuidance(hasCheckoutTools, checkoutsMd) {
+function artifactPathsGuidance(pr) {
+  const n = pr?.number ?? 0;
+  return `Key files in \`artifacts\`: \`${n}-linked-context.md\`, \`${n}-raw/metadata.json\`, \`${n}-raw/overview.txt\`, \`${n}-raw/comments.txt\`, \`${n}-raw/inline-comments.json\`, \`${n}-raw/commits.json\` (pass \`directory: "${n}-raw"\` when calling \`list_files\` on \`artifacts\` to avoid walking \`${n}-check/\`).`;
+}
+
+function toolGuidance(hasCheckoutTools, checkoutsMd, pr) {
+  const artifactsNote = artifactPathsGuidance(pr);
   if (hasCheckoutTools) {
     return [
       "Read-only tools are mounted for `pr`, `base`, `main`, and `artifacts` (`read_file`, `search_code`, `list_files`).",
       "Use `pr` to inspect PR head code, `base` for pre-existing merge-base code, `main` for current default-branch code, and `artifacts` for saved review artifacts.",
+      artifactsNote,
       "Never assume behaviour outside the diff without checking the relevant root.",
       checkoutsMd ? `\n${checkoutsMd.trim()}` : "",
     ]
       .filter(Boolean)
       .join("\n");
   }
-  return "Pinned git worktrees are unavailable; only the `artifacts` read-only root is mounted. Rely on the diff and fetched PR artifacts.";
+  return `Pinned git worktrees are unavailable; only the \`artifacts\` read-only root is mounted. ${artifactsNote} Rely on the diff and fetched PR artifacts.`;
 }
 
 export function buildSummaryPrompt({
@@ -173,7 +182,7 @@ export function buildReviewPrompt({
 
   return [
     `Perform a thorough code review of PR ${prLabel(pr)}.`,
-    toolGuidance(hasCheckoutTools, checkoutsMd),
+    toolGuidance(hasCheckoutTools, checkoutsMd, pr),
     "",
     "Review Checklist:",
     "1. Security: injection, authn/authz bypass, path traversal, secret leaks, unsafe shell/process execution.",
@@ -235,7 +244,7 @@ export function buildDeepReviewPrompt({
   return [
     `Perform a deep architectural and runtime-behaviour review of PR ${prLabel(pr)}.`,
     "Build on the standard review below WITHOUT repeating any finding already covered in it.",
-    toolGuidance(hasCheckoutTools, checkoutsMd),
+    toolGuidance(hasCheckoutTools, checkoutsMd, pr),
     "",
     "Deep Review Checklist:",
     "1. Design & abstraction quality: module boundaries, coupling, leaky abstractions.",
@@ -270,7 +279,7 @@ export function buildImpactPrompt({
   return [
     `Perform a system-level operational and architectural impact review for PR ${prLabel(pr)}.`,
     "Do NOT repeat findings already covered in the standard review.",
-    toolGuidance(hasCheckoutTools, checkoutsMd),
+    toolGuidance(hasCheckoutTools, checkoutsMd, pr),
     "",
     "Impact Checklist:",
     "- Tier 1 (always evaluate on code PRs): observability (logs, metrics, actionable errors), failure handling & blast radius, resource cleanup/finalizers/leaks, network/timeouts/retries/TLS, and secret handling.",
@@ -365,7 +374,7 @@ export function buildVerifyClaimPrompt({
     "- `pr-code` -> verify in `pr`.",
     "- `base-code` -> verify in `base`.",
     "- `main-code` -> verify in `main`.",
-    "- `discussion` / `external` -> verify in `artifacts` (`linked-context`, metadata, comments); never claim an inaccessible link or ticket does not exist.",
+    `- \`discussion\` / \`external\` -> verify in \`artifacts\` (${artifactPathsGuidance(pr)}); never claim an inaccessible link or ticket does not exist.`,
     "- Anything that cannot be verified from mounted evidence is `UNSUPPORTED`.",
     "",
     `Claim JSON:\n${JSON.stringify(claim, null, 2)}`,
@@ -392,6 +401,7 @@ export function buildCrossCheckPrompt({
   return [
     `Independently re-verify flagged claim ${claim.id} for PR ${prLabel(pr)} using the read-only tools.`,
     "Do not rubber-stamp Pass 1; inspect the actual files in `pr`, `base`, `main`, or `artifacts` yourself.",
+    artifactPathsGuidance(pr),
     `Claim JSON:\n${JSON.stringify(claim, null, 2)}`,
     `Pass 1 Finding:\n${JSON.stringify(pass1Result, null, 2)}`,
     checkoutsMd ? `### CHECKOUTS.md\n${checkoutsMd}` : "",
