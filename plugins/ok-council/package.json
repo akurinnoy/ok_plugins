@@ -1,0 +1,9 @@
+{
+  "name": "ok-council",
+  "version": "2.0.0",
+  "type": "module",
+  "main": "index.js",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  }
+}

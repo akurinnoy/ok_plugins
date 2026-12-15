@@ -28,7 +28,7 @@
     },
     {
       "name": "ok-council",
-      "description": "3-model LLM Council: runs your query through Claude Opus, Gemini 3 Pro, and GPT-5.3 Codex independently, has them peer-review anonymously, then synthesizes a verdict",
+      "description": "Cross-model AI Council over EnMaaS (hosted, balanced, and frontier presets across Claude, GPT, Gemini, and RITS open-weights): parallel first opinions, blind peer review, rotating Chairman verdict, and Chairman benchmarking",
       "author": {
         "name": "Oleksii Kurinnyi"
       },
