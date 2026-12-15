@@ -43,17 +43,17 @@ If Superpowers is missing, stop and provide the harness-appropriate install hint
 
 **Cross-harness tool conventions:**
 - **Skill invocation:** Use `Skill({ skill: "<name>", args: "..." })` in Claude Code, `skill({ id: "<bare-name>" })` in OpenCode v2 (carrying arguments in task context), or load/follow the installed `SKILL.md` in Codex CLI.
-- **Command timeouts & sandbox:** Wrap every shell command with `timeout <seconds>` (`timeout 30` for quick `gh`/`git` reads, `timeout 60` for `git push` / `gh pr create`, `timeout 300` for test/lint runs). In Claude Code's sandbox, pass `dangerouslyDisableSandbox: true` on `gh` and `git push` commands.
+- **Command timeouts & sandbox:** Wrap every shell command with `timeout <seconds>` (`timeout 30` for quick `gh`/`git` reads, `timeout 60` for `git push` / `gh pr create`, `timeout 300` for test/lint runs). For commands above 2 minutes (`timeout 300`), also raise the harness shell tool's own timeout parameter (`timeout: 300000` / `timeout_ms: 300000`, or run in background mode) so the harness does not cut off commands at its 120s default. In Claude Code's sandbox, pass `dangerouslyDisableSandbox: true` on `gh` and `git push` commands.
 - **Git worktrees:** Check `git worktree list --porcelain` first and reuse any existing worktree for `issue-<N>-<topic-slug>`. Otherwise create an isolated worktree on branch `issue-<N>-<topic-slug>` using the active harness's worktree mechanism (`EnterWorktree` in Claude Code, `tools.opencode.worktree_create` + `tools.opencode.session.move` in OpenCode v2, or `git worktree add` following `using-git-worktrees` and the user's `CLAUDE.md` / `AGENTS.md` rules). For any other repo touched during the cycle, create the same branch before its first commit. Never commit to `main` or the default branch.
 
 ## Phase 0: Fetch Issue, Worktree & Complexity Triage
 
-1. Parse arguments for `<#issue>`, `--repo`, routing overrides (`--council`, `--no-council` / `--brainstorm`, `--skip-design`), and council flags.
+1. Parse arguments: normalize `<#issue>` or `<owner/repo#issue>` into bare numeric `<N>` (stripping any leading `#`, which shells treat as a comment or glob) and optional `<owner/repo>`, plus `--repo`, routing overrides (`--council`, `--no-council` / `--brainstorm`, `--skip-design`), and council flags.
 2. Fetch the issue (`timeout 30`; `dangerouslyDisableSandbox: true` in Claude Code):
    ```bash
-   timeout 30 gh issue view <#issue> --json number,title,body,labels
+   timeout 30 gh issue view <N> --json number,title,body,labels
    ```
-   (Append `--repo <owner/repo>` if supplied; if no repo is detectable from `git remote`, ask the user for `--repo <owner/repo>`.)
+   (Append `--repo <owner/repo>` if supplied via `--repo` or `<owner/repo#N>`; if no repo is detectable from `git remote`, ask the user for `--repo <owner/repo>`.)
 3. Extract & prepare workspace:
    - Derive `<topic-slug>` from issue title: lowercase, replace spaces and special characters with hyphens, trim hyphens, max 40 chars.
    - Set `<date>` to today's date (`YYYY-MM-DD`).
@@ -92,11 +92,11 @@ Wait for the user. Do NOT continue until they reply `"proceed"` or equivalent.
 ### Phase 1b — Brainstorming Mode (`medium` or `--no-council` / `--brainstorm`)
 
 Invoke the `brainstorming` skill with context:
-> "Design a spec for issue #`<N>`: `<title>`. `<issue-body>`"
+> "Design a spec for issue #`<N>`: `<title>`. `<issue-body>`. Relevant Phase-0 codebase findings: `<findings>`. If committing the approved spec, include DCO sign-off (`git commit -s`). When chaining into `writing-plans`, include explicit tasks for all `Runtime Wiring` items, enforce strict TDD on every task (`git commit -s`), and proceed immediately with `subagent-driven-development` (or `executing-plans` only if this harness has no subagent tool) without pausing for an execution choice."
 
 `brainstorming` runs its interactive flow (questions, approaches, design doc).
 
-**GATE 1**: Handled by `brainstorming`'s built-in user approval gate. When `brainstorming` completes and chains into `writing-plans`, skip Phase 2 and Phase 3.
+**GATE 1**: Handled by `brainstorming`'s built-in user approval gate. When `brainstorming` completes and chains into `writing-plans` with the constraints above, skip Phase 2 and Phase 3.
 
 ## Phase 2: Write Spec (`ok-council` path only)
 

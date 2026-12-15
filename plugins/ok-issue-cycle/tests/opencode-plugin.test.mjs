@@ -196,6 +196,14 @@ test("plugin.setup registers ok-issue-cycle with valid metadata, workflow invari
   const forbiddenRetiredCouncil = new RegExp(["llm-council", "crossmodel"].join("-"));
   assert.doesNotMatch(skill.content, forbiddenRetiredCouncil);
   assert.doesNotMatch(skill.content, /Never commit[^\r\n]*superpowers/i);
+  assert.doesNotMatch(skill.content, /gh issue view <#issue>/);
+  assert.match(skill.content, /gh issue view <N>/);
+  assert.match(skill.content, /300000/);
+
+  const phase1bSection = skill.content.split("### Phase 1b")[1]?.split("## Phase 2:")[0] ?? "";
+  assert.match(phase1bSection, /git commit -s/);
+  assert.match(phase1bSection, /Runtime Wiring/);
+  assert.match(phase1bSection, /subagent-driven-development/);
 
   // Verify draft.add throwing on a real registered skill logs and resolves cleanly
   const origError = console.error;
