@@ -25,7 +25,12 @@ set -euo pipefail
 OWNER="${1:?Usage: fetch-pr-data.sh <owner> <repo> <pr-number> [output-dir] [--delta-only]}"
 REPO="${2:?}"
 PR="${3:?}"
-OUTPUT_DIR="${4:-/tmp/pr-review-${OWNER}-${REPO}-${PR}}"
+DEFAULT_RAW_DIR="${OK_PR_REVIEW_HOME:-$HOME/.ok-pr-review}/repos/${OWNER}/${REPO}/${PR}-raw"
+if [[ $# -ge 4 && "${4}" != --* && -n "${4}" ]]; then
+  OUTPUT_DIR="${4}"
+else
+  OUTPUT_DIR="${DEFAULT_RAW_DIR}"
+fi
 DELTA_ONLY=0
 
 # Check for --delta-only anywhere in args

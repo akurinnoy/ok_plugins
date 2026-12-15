@@ -17,7 +17,8 @@ set -euo pipefail
 OWNER="${1:?Usage: fetch-summary-data.sh <owner> <repo> <pr-number> [output-dir]}"
 REPO="${2:?}"
 PR="${3:?}"
-OUTPUT_DIR="${4:-/tmp/pr-summary-${OWNER}-${REPO}-${PR}}"
+DEFAULT_RAW_DIR="${OK_PR_REVIEW_HOME:-$HOME/.ok-pr-review}/repos/${OWNER}/${REPO}/${PR}-raw"
+OUTPUT_DIR="${4:-${DEFAULT_RAW_DIR}}"
 
 mkdir -p "$OUTPUT_DIR"
 
@@ -35,7 +36,7 @@ run_fetch() {
 
 run_fetch "metadata" "$OUTPUT_DIR/metadata.json" \
   gh pr view "$PR" --repo "$OWNER/$REPO" \
-  --json title,body,author,headRefName,baseRefName,changedFiles,additions,deletions
+  --json title,body,author,headRefName,headRefOid,baseRefName,baseRefOid,changedFiles,additions,deletions
 
 run_fetch "files" "$OUTPUT_DIR/files.txt" \
   gh pr view "$PR" --repo "$OWNER/$REPO" \
