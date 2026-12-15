@@ -42,14 +42,24 @@ mkdir -p "$OUTPUT_DIR"
 
 fetch_pids=()
 fetch_labels=()
+fetch_errs=()
+
+cleanup_errs() {
+  if [[ ${#fetch_errs[@]} -gt 0 ]]; then
+    rm -f "${fetch_errs[@]}"
+  fi
+}
+trap cleanup_errs EXIT
 
 run_fetch() {
   local label="$1"
   local outfile="$2"
+  local errfile="${outfile}.err"
   shift 2
-  "$@" > "$outfile" 2>&1 &
+  "$@" > "$outfile" 2> "$errfile" &
   fetch_pids+=($!)
   fetch_labels+=("$label")
+  fetch_errs+=("$errfile")
 }
 
 if [[ $DELTA_ONLY -eq 0 ]]; then
@@ -61,15 +71,19 @@ fi
 
 run_fetch "inline-comments"  "$OUTPUT_DIR/inline-comments.json"  gh api "repos/$OWNER/$REPO/pulls/$PR/comments"
 run_fetch "commits"          "$OUTPUT_DIR/commits.json"           gh api "repos/$OWNER/$REPO/pulls/$PR/commits" \
-  --jq '[.[] | {sha: .sha[0:8], message: .commit.message | split("\n")[0], date: .commit.committer.date, author: .commit.author.name}]'
+  --jq '[.[] | {sha: .sha[0:8], message: (.commit.message | split("\n")[0]), body: .commit.message, date: .commit.committer.date, author: .commit.author.name}]'
 
 # Wait for all fetches and report any failures
 failed=0
 for i in "${!fetch_pids[@]}"; do
   if ! wait "${fetch_pids[$i]}"; then
     echo "[ERROR] Failed to fetch: ${fetch_labels[$i]}" >&2
+    if [[ -s "${fetch_errs[$i]}" ]]; then
+      cat "${fetch_errs[$i]}" >&2
+    fi
     failed=1
   fi
+  rm -f "${fetch_errs[$i]}"
 done
 
 [[ $failed -eq 1 ]] && exit 1

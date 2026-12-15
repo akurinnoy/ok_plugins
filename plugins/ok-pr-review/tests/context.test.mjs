@@ -655,10 +655,11 @@ test("fetch-pr-data.sh and fetch-summary-data.sh avoid /tmp defaults and include
   }
 });
 
-test("fetchPrArtifacts executes real fetch-*.sh scripts end-to-end with stubbed offline gh binary", async (t) => {
+test("fetchPrArtifacts executes real fetch-*.sh scripts end-to-end with stubbed offline gh binary (stderr warnings + multi-line commit bodies)", async (t) => {
   const root = makeTempDir(t, "real-scripts-");
   const binDir = join(root, "bin");
   const rawDir = join(root, "repos", "owner", "repo", "15-raw");
+  const linkedOut = join(root, "repos", "owner", "repo", "15-linked-context.md");
   mkdirSync(binDir, { recursive: true });
 
   const ghStubPath = join(binDir, "gh");
@@ -667,9 +668,10 @@ test("fetchPrArtifacts executes real fetch-*.sh scripts end-to-end with stubbed 
     [
       "#!/bin/bash",
       "set -euo pipefail",
+      'echo "gh notice: A new release of gh is available: 2.90.0 -> 2.91.0" >&2',
       'if [[ "$1" == "pr" && "$2" == "view" ]]; then',
       '  if [[ "$*" == *"--json title,body,author,headRefName,headRefOid,baseRefName,baseRefOid,changedFiles,additions,deletions"* ]]; then',
-      '    echo \'{"title":"Stub PR","body":"Body","author":{"login":"dev"},"headRefName":"feat","headRefOid":"1111","baseRefName":"main","baseRefOid":"2222","changedFiles":1,"additions":3,"deletions":1}\'',
+      '    echo \'{"title":"Stub PR","body":"No refs in PR body","author":{"login":"dev"},"headRefName":"feat","headRefOid":"1111","baseRefName":"main","baseRefOid":"2222","changedFiles":1,"additions":3,"deletions":1}\'',
       '  elif [[ "$*" == *"--json files"* ]]; then',
       '    echo "src/index.mjs (modified, +3 -1)"',
       '  elif [[ "$*" == *"--comments"* ]]; then',
@@ -682,6 +684,18 @@ test("fetchPrArtifacts executes real fetch-*.sh scripts end-to-end with stubbed 
       '    echo "src/index.mjs"',
       "  else",
       '    echo "diff --git a/src/index.mjs b/src/index.mjs"',
+      "  fi",
+      'elif [[ "$1" == "api" && "$2" == *"/commits" ]]; then',
+      '  jq_expr=""',
+      '  shift 2',
+      '  while [[ $# -gt 0 ]]; do',
+      '    if [[ "$1" == "--jq" ]]; then jq_expr="$2"; shift 2; else shift; fi',
+      '  done',
+      '  raw_commits=\'[{"sha":"abcdef1234567890","commit":{"message":"feat: update controller\\n\\nFixes #10\\nCloses other/repo#22\\nResolves: CRW-11779","committer":{"date":"2026-12-15T10:00:00Z"},"author":{"name":"Dev"}}}]\'',
+      '  if [[ -n "$jq_expr" ]]; then',
+      '    printf "%s" "$raw_commits" | jq "$jq_expr"',
+      "  else",
+      '    printf "%s\\n" "$raw_commits"',
       "  fi",
       'elif [[ "$1" == "api" ]]; then',
       '  echo "[]"',
@@ -717,6 +731,200 @@ test("fetchPrArtifacts executes real fetch-*.sh scripts end-to-end with stubbed 
   assert.equal(existsSync(join(rawDir, "comments.txt")), true);
   assert.equal(existsSync(join(rawDir, "inline-comments.json")), true);
   assert.equal(existsSync(join(rawDir, "commits.json")), true);
+  assert.equal(existsSync(join(rawDir, "metadata.json.err")), false);
+  assert.equal(existsSync(join(rawDir, "commits.json.err")), false);
+
+  // Verify inline-comments.json and commits.json are clean valid JSON (not polluted by stderr)
+  assert.deepEqual(JSON.parse(readFileSync(join(rawDir, "inline-comments.json"), "utf8")), []);
+  const parsedCommits = JSON.parse(readFileSync(join(rawDir, "commits.json"), "utf8"));
+  assert.equal(Array.isArray(parsedCommits), true);
+
+  // Verify multi-line commit body trailers (Fixes #10, other/repo#22, CRW-11779) are picked up by buildLinkedContext
+  const { refs } = await buildLinkedContext(
+    { owner: "owner", repo: "repo", number: 15 },
+    rawDir,
+    linkedOut,
+    {
+      execFn: async () => ({
+        stdout: JSON.stringify({ title: "Stub item", state: "OPEN", body: "ok" }),
+        stderr: "",
+      }),
+    }
+  );
+  assert.deepEqual(refs.githubIssues, [
+    { owner: "owner", repo: "repo", number: 10 },
+    { owner: "other", repo: "repo", number: 22 },
+  ]);
+  assert.deepEqual(refs.jiraKeys, ["CRW-11779"]);
+});
+
+test("buildLinkedContext formats Jira ADF descriptions cleanly without splitting inline nodes or mashing list items", async (t) => {
+  const root = makeTempDir(t, "jira-adf-");
+  const rawDir = join(root, "12-raw");
+  const outFile = join(root, "12-linked-context.md");
+  mkdirSync(rawDir, { recursive: true });
+
+  writeFileSync(
+    join(rawDir, "metadata.json"),
+    JSON.stringify({
+      title: "CRW-11779: Handle workspace startup",
+      body: "Implements CRW-11779.",
+    })
+  );
+
+  const adfDoc = {
+    type: "doc",
+    version: 1,
+    content: [
+      {
+        type: "heading",
+        attrs: { level: 2 },
+        content: [
+          { type: "text", text: "Acceptance " },
+          { type: "text", text: "Criteria", marks: [{ type: "strong" }] },
+        ],
+      },
+      {
+        type: "paragraph",
+        content: [
+          { type: "text", text: "Fix " },
+          { type: "text", text: "workspace", marks: [{ type: "code" }] },
+          { type: "text", text: " startup (" },
+          { type: "inlineCard", attrs: { url: "https://docs.example.com/spec" } },
+          { type: "text", text: ")." },
+          { type: "hardBreak" },
+          { type: "text", text: "Second line after break." },
+        ],
+      },
+      {
+        type: "bulletList",
+        content: [
+          {
+            type: "listItem",
+            content: [
+              {
+                type: "paragraph",
+                content: [{ type: "text", text: "First item" }],
+              },
+            ],
+          },
+          {
+            type: "listItem",
+            content: [
+              {
+                type: "paragraph",
+                content: [{ type: "text", text: "Second item" }],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+
+  await buildLinkedContext(
+    { owner: "owner", repo: "repo", number: 12 },
+    rawDir,
+    outFile,
+    {
+      execFn: async (cmd, args) => {
+        assert.equal(cmd, "acli");
+        assert.deepEqual(args, ["jira", "workitem", "view", "CRW-11779", "--json"]);
+        return {
+          stdout: JSON.stringify({
+            key: "CRW-11779",
+            fields: {
+              summary: "Workspace startup improvements",
+              status: { name: "In Progress" },
+              issuetype: { name: "Bug" },
+              description: adfDoc,
+            },
+          }),
+          stderr: "",
+        };
+      },
+    }
+  );
+
+  const content = readFileSync(outFile, "utf8");
+  assert.match(content, /### Jira CRW-11779: Workspace startup improvements/);
+  assert.match(content, /- \*\*Status:\*\* In Progress/);
+  assert.match(content, /- \*\*Type:\*\* Bug/);
+  assert.match(content, /Acceptance Criteria/);
+  assert.match(
+    content,
+    /Fix workspace startup \(https:\/\/docs\.example\.com\/spec\)\.\nSecond line after break\./
+  );
+  assert.match(content, /First item\nSecond item/);
+  assert.equal(content.includes("First itemSecond item"), false);
+});
+
+test("buildLinkedContext falls back from gh issue view to gh pr view when shorthand #N or owner/repo#N is a PR", async (t) => {
+  const root = makeTempDir(t, "pr-fallback-");
+  const rawDir = join(root, "50-raw");
+  const outFile = join(root, "50-linked-context.md");
+  mkdirSync(rawDir, { recursive: true });
+
+  writeFileSync(
+    join(rawDir, "metadata.json"),
+    JSON.stringify({
+      title: "Follow-up cleanup",
+      body: "Depends on #40 and backports other/repo#105. Missing ref #999.",
+    })
+  );
+
+  await buildLinkedContext(
+    { owner: "owner", repo: "repo", number: 50 },
+    rawDir,
+    outFile,
+    {
+      execFn: async (cmd, args) => {
+        if (cmd === "gh" && args[0] === "issue" && args[1] === "view") {
+          const err = new Error("GraphQL: Could not resolve to an Issue");
+          err.code = 1;
+          throw err;
+        }
+        if (cmd === "gh" && args[0] === "pr" && args[1] === "view" && args[2] === "40") {
+          return {
+            stdout: JSON.stringify({
+              title: "Prerequisite refactor",
+              state: "MERGED",
+              body: "Refactored base controller.",
+              labels: [{ name: "area/controller" }],
+              comments: [],
+              reviews: [{ author: { login: "reviewer1" }, state: "APPROVED", body: "LGTM" }],
+            }),
+            stderr: "",
+          };
+        }
+        if (cmd === "gh" && args[0] === "pr" && args[1] === "view" && args[2] === "105") {
+          return {
+            stdout: JSON.stringify({
+              title: "Upstream feature PR",
+              state: "MERGED",
+              body: "Original implementation.",
+              labels: [],
+              comments: [],
+              reviews: [],
+            }),
+            stderr: "",
+          };
+        }
+        const err = new Error("Not found");
+        err.code = 1;
+        throw err;
+      },
+    }
+  );
+
+  const content = readFileSync(outFile, "utf8");
+  assert.match(content, /### GitHub PR owner\/repo#40: Prerequisite refactor/);
+  assert.match(content, /Refactored base controller\./);
+  assert.match(content, /### GitHub PR other\/repo#105: Upstream feature PR/);
+  assert.match(
+    content,
+    /Could not open owner\/repo#999 \(GitHub CLI unavailable or access denied — do not assume this issue does not exist\)\./
+  );
 });
 
 

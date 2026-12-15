@@ -427,7 +427,12 @@ export async function fetchPrArtifacts(pr, rawDir, opts = {}) {
   let metadata = {};
   const metadataPath = join(rawDir, "metadata.json");
   if (existsSync(metadataPath)) {
-    metadata = JSON.parse(readFileSync(metadataPath, "utf8"));
+    const rawMeta = readFileSync(metadataPath, "utf8");
+    try {
+      metadata = JSON.parse(rawMeta);
+    } catch (err) {
+      throw new Error(`Failed to parse metadata.json at ${metadataPath}: ${err.message}`);
+    }
   }
 
   const filesPath = join(rawDir, "files.txt");
@@ -476,10 +481,17 @@ function collectTextsFromRawDir(rawDir) {
       const commits = JSON.parse(readFileSync(commitsPath, "utf8"));
       if (Array.isArray(commits)) {
         for (const item of commits) {
-          if (typeof item?.message === "string") {
+          const primaryMsg =
+            item?.body ?? item?.message ?? item?.commit?.message;
+          if (typeof primaryMsg === "string" && primaryMsg.length > 0) {
+            texts.push(primaryMsg);
+          }
+          if (
+            typeof item?.message === "string" &&
+            item.message.length > 0 &&
+            item.message !== primaryMsg
+          ) {
             texts.push(item.message);
-          } else if (typeof item?.commit?.message === "string") {
-            texts.push(item.commit.message);
           }
         }
       }
@@ -554,6 +566,8 @@ function formatGithubItemMarkdown(kindLabel, ref, rawStdout) {
   return lines.join("\n");
 }
 
+const ADF_INLINE_CONTAINERS = new Set(["paragraph", "heading", "codeBlock"]);
+
 function adfToPlainText(node) {
   if (!node) {
     return "";
@@ -562,15 +576,43 @@ function adfToPlainText(node) {
     return node;
   }
   if (Array.isArray(node)) {
-    return node.map(adfToPlainText).filter(Boolean).join("\n");
+    return node
+      .map(adfToPlainText)
+      .filter((part) => part.length > 0)
+      .join("\n");
   }
   if (typeof node === "object") {
+    if (node.type === "hardBreak") {
+      return "\n";
+    }
+    if (
+      node.type === "inlineCard" ||
+      node.type === "blockCard" ||
+      node.type === "embedCard"
+    ) {
+      return typeof node.attrs?.url === "string" ? node.attrs.url : "";
+    }
+    if (node.type === "mention") {
+      return typeof node.attrs?.text === "string" ? node.attrs.text : "";
+    }
+    if (node.type === "emoji") {
+      return typeof node.attrs?.text === "string"
+        ? node.attrs.text
+        : typeof node.attrs?.shortName === "string"
+          ? node.attrs.shortName
+          : "";
+    }
     if (typeof node.text === "string") {
       return node.text;
     }
     if (Array.isArray(node.content)) {
-      const joiner = node.type === "paragraph" || node.type === "doc" ? "\n" : "";
-      return node.content.map(adfToPlainText).join(joiner);
+      if (ADF_INLINE_CONTAINERS.has(node.type)) {
+        return node.content.map(adfToPlainText).join("");
+      }
+      return node.content
+        .map(adfToPlainText)
+        .filter((part) => part.length > 0)
+        .join("\n");
     }
   }
   return "";
@@ -647,9 +689,22 @@ export async function buildLinkedContext(pr, rawDir, outFile, opts = {}) {
       ]);
       sections.push(formatGithubItemMarkdown("GitHub Issue", issue, stdout));
     } catch {
-      const note = `Could not open ${repoArg}#${issue.number} (GitHub CLI unavailable or access denied — do not assume this issue does not exist).`;
-      accessNotes.push(note);
-      sections.push(`### GitHub Issue ${repoArg}#${issue.number}\n\n${note}`);
+      try {
+        const { stdout: prStdout } = await runExec(execFn, "gh", [
+          "pr",
+          "view",
+          String(issue.number),
+          "--repo",
+          repoArg,
+          "--json",
+          "title,body,state,labels,comments,reviews,url",
+        ]);
+        sections.push(formatGithubItemMarkdown("GitHub PR", issue, prStdout));
+      } catch {
+        const note = `Could not open ${repoArg}#${issue.number} (GitHub CLI unavailable or access denied — do not assume this issue does not exist).`;
+        accessNotes.push(note);
+        sections.push(`### GitHub Issue ${repoArg}#${issue.number}\n\n${note}`);
+      }
     }
   }
 
