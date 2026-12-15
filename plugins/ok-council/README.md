@@ -68,7 +68,14 @@ claude --plugin-dir /path/to/ok_plugins/plugins/ok-council
 
 ### Codex CLI
 
-Codex CLI reads `.claude-plugin/marketplace.json` together with `plugins/ok-council/.codex-plugin/plugin.json`. Open `/plugins` in Codex CLI and install **`ok-council`** from the `ok-plugins` marketplace.
+Codex CLI reads `.claude-plugin/marketplace.json` together with `plugins/ok-council/.codex-plugin/plugin.json`:
+
+```bash
+codex plugin marketplace upgrade ok-plugins
+codex plugin add ok-council@ok-plugins
+```
+
+Or open `/plugins` inside Codex CLI and install **`ok-council`** from the `ok-plugins` marketplace.
 
 ### OpenCode v2
 
@@ -104,12 +111,45 @@ Default preset when unspecified: **`balanced`**.
 | | `gemini-4-carbon` | `gemini-4-carbon` | `openai-chat` | — |
 | | `muse-spark-open` | `rits/meta-models/Muse-Spark-Open-816B-A42B-NVFP4` | `openai-chat` | — |
 
-## Skills & CLI Usage
+## Skills & Usage
 
 ### Included Skills
 
 - **`ok-council`** — Frames workspace context neutrally, selects a preset (`balanced`, `--hosted`, `--frontier`), runs the 3-phase council in background mode, and returns the synthesized verdict.
 - **`ok-council-stats`** — Reports z-normalized model quality metrics (`stats`) and runs blind Phase-3 Chairman evaluations (`benchmark-chairman`) on saved runs.
+
+### Selecting a Preset in Chat
+
+You can pick a preset per prompt with flags, describe it in natural language, or change the global default in `~/.ok-council/config.json`:
+
+1. **Inline flags (one-off run):**
+   - **Claude Code / Codex CLI:**
+     ```text
+     /ok-council Should we use WebSockets or SSE for live workspace logs?
+     /ok-council --hosted Should we cache token lookups in memory or Redis?
+     /ok-council --frontier Should we split the operator into two controllers?
+     /ok-council --balanced --no-review Quick sanity check on this API shape
+     /ok-council --frontier --chairman claude-opus-5.5 Evaluate this migration plan
+     ```
+   - **OpenCode v2 (`@skill-id`):**
+     ```text
+     @ok-council Should we use WebSockets or SSE for live workspace logs?
+     @ok-council --hosted Should we cache token lookups in memory or Redis?
+     @ok-council --frontier Should we split the operator into two controllers?
+     ```
+   - Supported per-run flags: `--hosted`, `--balanced` (default), `--frontier`, `--no-review` (skips Phase-2 peer review), and `--chairman <model-name|rotate>`.
+
+2. **Natural language (without slash/`@` commands):**
+   - *"council this (hosted only): ..."* / *"порадься з радою тільки на хостед моделях: ..."* -> `hosted`
+   - *"run a frontier council on: ..."* / *"прожени через frontier раду: ..."* -> `frontier`
+   - *"council this: ..."* / *"порадься з радою: ..."* -> `defaultPreset` (`balanced` unless overridden)
+
+3. **Change the default preset permanently:**
+   Set `"defaultPreset"` in `~/.ok-council/config.json` (see [Configuration](#configuration-ok-councilconfigjson) below). To check which presets and Chairman settings are currently active, ask *"show council presets"* (runs `council.mjs presets` offline).
+
+4. **Stats & Chairman benchmarking in chat:**
+   - `/ok-council-stats` or `@ok-council-stats` — view model accuracy, insight, win share, latency, and failure rates.
+   - `/ok-council-stats benchmark chairman --last 3 --preset balanced` — run blind Phase-3 Chairman evaluation on recent runs to see which model performs best before pinning `"chairman"` in `config.json`.
 
 ### Direct CLI Commands
 
