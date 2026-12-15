@@ -34,11 +34,11 @@ Select "GitHub repository" and enter `akurinnoy/ok_plugins`.
 
 Codex CLI discovers plugins from `.claude-plugin/marketplace.json` paired with each plugin's `.codex-plugin/plugin.json`:
 
-```text
-/plugins
+```bash
+codex plugin add ok-council@ok-plugins
 ```
 
-Select **`ok-council`** from the `ok-plugins` marketplace.
+Or open `/plugins` inside Codex CLI and select **`ok-council`** from the `ok-plugins` marketplace.
 
 ### OpenCode v2 (`ok-council`)
 
