@@ -1,0 +1,10 @@
+{
+  "name": "ok-issue-cycle",
+  "version": "1.0.0",
+  "description": "End-to-end GitHub issue-to-PR cycle with automatic 3-tier complexity routing (skip design, brainstorming, or ok-council), strict TDD execution, two-tier verification, blocking docs review, and gated push & PR creation",
+  "author": {
+    "name": "Oleksii Kurinnyi"
+  },
+  "skills": "./skills/",
+  "hooks": {}
+}
