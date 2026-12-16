@@ -93,7 +93,7 @@ test("loadSkills skips unreadable SKILL.md entries and plugin.setup handles malf
 
   const tmpSkills = mkdtempSync(join(tmpdir(), "ok-issue-cycle-skills-"));
   // Point OK_ISSUE_CYCLE_HOME at a temp dir so setup()'s config bootstrap
-  // never writes into the real ~/.ok-issue-cycle/.
+  // never writes into the real ~/.ok-plugins/ok-issue-cycle/.
   const tmpHome = mkdtempSync(join(tmpdir(), "ok-issue-cycle-home-"));
   const previousHome = process.env.OK_ISSUE_CYCLE_HOME;
   process.env.OK_ISSUE_CYCLE_HOME = tmpHome;
@@ -146,7 +146,7 @@ test("plugin.setup registers ok-issue-cycle with valid metadata, workflow invari
   let transformCalls = 0;
 
   // Point OK_ISSUE_CYCLE_HOME at a temp dir so setup()'s config bootstrap
-  // never writes into the real ~/.ok-issue-cycle/.
+  // never writes into the real ~/.ok-plugins/ok-issue-cycle/.
   const tmpHome = mkdtempSync(join(tmpdir(), "ok-issue-cycle-home-"));
   const previousHome = process.env.OK_ISSUE_CYCLE_HOME;
   process.env.OK_ISSUE_CYCLE_HOME = tmpHome;

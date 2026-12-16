@@ -1,6 +1,6 @@
 # ok-pr-review
 
-A zero-dependency multi-harness PR review plugin (`v2.1.0`) for **Claude Code**, **Codex CLI**, and **OpenCode v2**. Runs a deterministic Node.js ESM pipeline over the **EnMaaS HTTP API** with 5 criticality-tiered presets (`default`/`--mix`, `--hosted`, `--anthropic`, `--openai`, `--google`), pinned 3-way read-only git worktree inspection (`pr`, `base`, `main`), voice-styled comment drafting, two-pass adversarial fact-checking, and human-gated GitHub review posting.
+A zero-dependency multi-harness PR review plugin (`v2.2.0`) for **Claude Code**, **Codex CLI**, and **OpenCode v2**. Runs a deterministic Node.js ESM pipeline over the **EnMaaS HTTP API** with 5 criticality-tiered presets (`default`/`--mix`, `--hosted`, `--anthropic`, `--openai`, `--google`), pinned 3-way read-only git worktree inspection (`pr`, `base`, `main`), voice-styled comment drafting, two-pass adversarial fact-checking, and human-gated GitHub review posting.
 
 ## How It Works
 
@@ -196,7 +196,7 @@ On first run the plugin writes a commented template to `~/.ok-plugins/ok-pr-revi
 // Regenerate with: node scripts/pr-review.mjs config reset
 {
   // "defaultPreset": "default",
-  "$generatedBy": "ok-pr-review@2.1.0"
+  "$generatedBy": "ok-pr-review@2.2.0"
 }
 ```
 
@@ -205,7 +205,7 @@ To change the default preset, uncomment the single `"defaultPreset"` line and se
 ```jsonc
 {
   "defaultPreset": "hosted",
-  "$generatedBy": "ok-pr-review@2.1.0"
+  "$generatedBy": "ok-pr-review@2.2.0"
 }
 ```
 
@@ -272,8 +272,8 @@ All review artifacts and cached worktrees are stored under `${OK_PR_REVIEW_HOME:
 
 ```text
 plugins/ok-pr-review/
-├── .claude-plugin/plugin.json         # Claude Code manifest (v2.1.0)
-├── .codex-plugin/plugin.json          # Codex CLI manifest (v2.1.0)
+├── .claude-plugin/plugin.json         # Claude Code manifest (v2.2.0)
+├── .codex-plugin/plugin.json          # Codex CLI manifest (v2.2.0)
 ├── package.json                       # OpenCode v2 ESM package manifest (zero dependencies)
 ├── index.js                           # OpenCode v2 skill registration via ctx.skill.transform
 ├── skills/

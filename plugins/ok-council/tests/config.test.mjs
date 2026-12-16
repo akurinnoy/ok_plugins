@@ -57,6 +57,10 @@ test("resolveDataRoot: overrideDir > OK_COUNCIL_HOME > OK_PLUGINS_HOME > ~/.ok-p
     join("/shared/root", "ok-council")
   );
   assert.equal(
+    resolveDataRoot(undefined, { OK_PLUGINS_HOME: "shared" }, "/home/user"),
+    join("shared", "ok-council")
+  );
+  assert.equal(
     resolveDataRoot(undefined, { OK_PLUGINS_HOME: "~/shared" }, "/home/user"),
     join("/home/user", "shared", "ok-council")
   );

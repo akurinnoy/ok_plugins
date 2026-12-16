@@ -273,6 +273,10 @@ test("resolveDataRoot: overrideDir > OK_PR_REVIEW_HOME > OK_PLUGINS_HOME > ~/.ok
     join("/shared/root", "ok-pr-review")
   );
   assert.equal(
+    resolveDataRoot(undefined, { OK_PLUGINS_HOME: "shared" }, "/home/alice"),
+    join("shared", "ok-pr-review")
+  );
+  assert.equal(
     resolveDataRoot(undefined, { OK_PLUGINS_HOME: "~/shared" }, "/home/alice"),
     join("/home/alice", "shared", "ok-pr-review")
   );
@@ -297,6 +301,25 @@ test("PLUGIN_VERSION matches package.json", () => {
   assert.equal(PLUGIN_VERSION, "2.2.0");
   assert.equal(pkg.version, "2.2.0");
   assert.equal(pkg.version, PLUGIN_VERSION);
+});
+
+test("README version literals stay in sync with PLUGIN_VERSION", () => {
+  const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+  assert.match(
+    readme,
+    new RegExp(`\\(\\\`v${PLUGIN_VERSION.replace(/\./g, "\\.")}\\\`\\)`),
+    "README title version must match PLUGIN_VERSION"
+  );
+  const stamps = readme.match(/ok-pr-review@\d+\.\d+\.\d+/g) ?? [];
+  assert.ok(stamps.length > 0, "expected ok-pr-review@<version> stamps in README");
+  for (const stamp of stamps) {
+    assert.equal(stamp, `ok-pr-review@${PLUGIN_VERSION}`);
+  }
+  const manifestComments = readme.match(/manifest \(v\d+\.\d+\.\d+\)/g) ?? [];
+  assert.ok(manifestComments.length > 0, "expected manifest version comments in README");
+  for (const comment of manifestComments) {
+    assert.equal(comment, `manifest (v${PLUGIN_VERSION})`);
+  }
 });
 
 test("CONFIG_TEMPLATE round-trips: as-shipped parses to the stamp only; uncommented line parses with defaultPreset", () => {

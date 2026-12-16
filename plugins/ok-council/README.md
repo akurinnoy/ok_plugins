@@ -226,7 +226,7 @@ There is no automatic migration between plugin versions — reset, then diff aga
 
 ## Data & Persistence
 
-All logs and artifacts live under `${OK_COUNCIL_HOME:-${OK_PLUGINS_HOME:-~/.ok-plugins}/ok-council}/logs/`:`
+All logs and artifacts live under `${OK_COUNCIL_HOME:-${OK_PLUGINS_HOME:-~/.ok-plugins}/ok-council}/logs/`:
 
 - `councils.jsonl` — one single-line JSON record per council session (`run_id`, `preset`, `chairman`, `models`, `peer_scores`, `strongest_picks`, `chairman_source_models`, latency, token counts).
 - `chairman-benchmarks.jsonl` — one single-line JSON record per blind Chairman benchmark run.

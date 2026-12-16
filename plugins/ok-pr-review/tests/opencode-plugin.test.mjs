@@ -100,7 +100,7 @@ test("loadSkills skips unreadable SKILL.md directories and plugin.setup isolates
 
   const tmpSkills = mkdtempSync(join(tmpdir(), "ok-pr-review-skills-"));
   // Point OK_PR_REVIEW_HOME at a temp dir so setup()'s config bootstrap
-  // never writes into the real ~/.ok-pr-review/.
+  // never writes into the real ~/.ok-plugins/ok-pr-review/.
   const tmpHome = mkdtempSync(join(tmpdir(), "ok-pr-review-home-"));
   const previousHome = process.env.OK_PR_REVIEW_HOME;
   process.env.OK_PR_REVIEW_HOME = tmpHome;
@@ -156,7 +156,7 @@ test("plugin.setup registers ok-pr-review with required presets, subcommands, ti
   let transformCalls = 0;
 
   // Point OK_PR_REVIEW_HOME at a temp dir so setup()'s config bootstrap
-  // never writes into the real ~/.ok-pr-review/.
+  // never writes into the real ~/.ok-plugins/ok-pr-review/.
   const tmpHome = mkdtempSync(join(tmpdir(), "ok-pr-review-home-"));
   const previousHome = process.env.OK_PR_REVIEW_HOME;
   process.env.OK_PR_REVIEW_HOME = tmpHome;

@@ -314,6 +314,10 @@ test("resolveDataRoot: overrideDir > OK_ISSUE_CYCLE_HOME > OK_PLUGINS_HOME > ~/.
     join("/shared/root", "ok-issue-cycle")
   );
   assert.equal(
+    resolveDataRoot(undefined, { OK_PLUGINS_HOME: "shared" }, "/home/user"),
+    join("shared", "ok-issue-cycle")
+  );
+  assert.equal(
     resolveDataRoot(undefined, { OK_PLUGINS_HOME: "~/shared" }, "/home/user"),
     join("/home/user", "shared", "ok-issue-cycle")
   );
