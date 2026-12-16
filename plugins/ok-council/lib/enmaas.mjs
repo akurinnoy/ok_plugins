@@ -149,23 +149,24 @@ function buildRequest(modelSpec, prompt, opts, chatOpts) {
   }
 }
 
+function isUnknownParamText(errBodyText) {
+  const text = typeof errBodyText === "string" ? errBodyText : "";
+  return /unknown\s+(?:parameter|field|argument)|extra\s+(?:inputs|fields|parameters|parameter)|unrecognized\s+(?:parameter|field)|unexpected\s+keyword\s+argument|additional\s+properties|unsupported\s+(?:parameter|field)/i.test(
+    text
+  );
+}
+
 function computeChat400Retry(errBodyText, chatOpts) {
   const text = typeof errBodyText === "string" ? errBodyText : "";
   const mentionsEffort = /reasoning_effort/i.test(text);
   const mentionsStreamOptions = /stream_options|include_usage/i.test(text);
-  const mentionsUnknownParam =
-    /unknown\s+(?:parameter|field|argument)|extra\s+(?:inputs|fields|parameters|parameter)|unrecognized\s+(?:parameter|field)|unexpected\s+keyword\s+argument|additional\s+properties|unsupported\s+(?:parameter|field)/i.test(
-      text
-    );
-
   const genericUnknown =
-    mentionsUnknownParam && !mentionsEffort && !mentionsStreamOptions;
+    isUnknownParamText(text) && !mentionsEffort && !mentionsStreamOptions;
 
   const dropEffort =
     chatOpts.includeEffort && (mentionsEffort || genericUnknown);
   const dropStreamOptions =
-    chatOpts.includeStreamOptions &&
-    (mentionsStreamOptions || genericUnknown);
+    chatOpts.includeStreamOptions && (mentionsStreamOptions || genericUnknown);
 
   if (!dropEffort && !dropStreamOptions) {
     return null;
