@@ -256,7 +256,7 @@ export function validatePlan(text) {
   if (!/- \[ \]/.test(text)) {
     return { ok: false, reason: "no `- [ ]` checkbox steps found" };
   }
-  if (!/failing test|RED/i.test(text)) {
+  if (!/\bRED\b|failing test/i.test(text)) {
     return {
       ok: false,
       reason: "no failing-test-first (RED) step found",
@@ -346,8 +346,17 @@ export function parseVerdict(text) {
     findings.push(finding);
   }
 
-  return {
-    ok: true,
-    verdict: { verdict: data.verdict, findings, summary: data.summary },
-  };
+  const verdict = { verdict: data.verdict, findings, summary: data.summary };
+  const blocking = findings.filter(
+    (f) => f.severity === "critical" || f.severity === "important"
+  ).length;
+  if (verdict.verdict === "approve" && blocking > 0) {
+    verdict.verdict = "changes-requested";
+    return {
+      ok: true,
+      verdict,
+      note: `approve verdict contradicts ${blocking} critical/important findings; treating as changes-requested`,
+    };
+  }
+  return { ok: true, verdict };
 }

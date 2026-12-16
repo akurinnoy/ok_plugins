@@ -115,6 +115,31 @@ test("validatePlan names the missing structural element", () => {
   );
 });
 
+test("validatePlan failing-test marker uses word boundaries", () => {
+  const steps = [
+    "### Task 1: x",
+    "- [ ] Add a hundred items and handle the redirect for the sacred path",
+    '- [ ] Commit with `git commit -s -m "x"`',
+  ].join("\n");
+  const rejected = validatePlan(steps);
+  assert.equal(rejected.ok, false);
+  assert.match(rejected.reason, /failing-test-first/);
+
+  const red = [
+    "### Task 1: x",
+    "- [ ] RED: run it to verify it fails",
+    '- [ ] Commit with `git commit -s -m "x"`',
+  ].join("\n");
+  assert.deepEqual(validatePlan(red), { ok: true });
+  assert.deepEqual(validatePlan(red.replace("RED", "red")), { ok: true });
+
+  const failingTest = steps.replace(
+    "Add a hundred items",
+    "Write the failing test, then add a hundred items"
+  );
+  assert.deepEqual(validatePlan(failingTest), { ok: true });
+});
+
 test("extractTrailingJson handles fenced, bare and absent JSON", () => {
   assert.deepEqual(extractTrailingJson('text\n```json\n{"a":1}\n```\n'), { a: 1 });
   assert.deepEqual(extractTrailingJson('{"a":2}'), { a: 2 });
@@ -464,4 +489,87 @@ test(
     });
     assert.equal(res.exitCode, 2);
   }
+);
+
+const gitDiff = async () => ({ stdout: "diff --git a/x b/x\n+x", stderr: "" });
+const finding = (severity) => ({
+  severity,
+  file: "src/a.js",
+  line: 1,
+  issue: `${severity} issue`,
+});
+
+test("parseVerdict coerces approve with critical/important findings", () => {
+  for (const severity of ["critical", "important"]) {
+    const parsed = parseVerdict(
+      asFence({ ...APPROVE, findings: [finding(severity), finding("minor")] })
+    );
+    assert.equal(parsed.ok, true);
+    assert.equal(parsed.verdict.verdict, "changes-requested");
+    assert.equal(parsed.verdict.findings.length, 2);
+    assert.match(
+      parsed.note,
+      /approve verdict contradicts 1 critical\/important findings; treating as changes-requested/
+    );
+  }
+  const two = parseVerdict(
+    asFence({ ...APPROVE, findings: [finding("critical"), finding("important")] })
+  );
+  assert.match(two.note, /contradicts 2 critical/);
+});
+
+test("parseVerdict leaves approve with minors only, and changes-requested, unchanged", () => {
+  const minors = parseVerdict(asFence({ ...APPROVE, findings: [finding("minor")] }));
+  assert.equal(minors.verdict.verdict, "approve");
+  assert.equal(minors.note, undefined);
+  const none = parseVerdict(asFence(APPROVE));
+  assert.equal(none.verdict.verdict, "approve");
+  assert.equal(none.note, undefined);
+  const cr = parseVerdict(
+    asFence({ ...CHANGES, findings: [finding("critical")] })
+  );
+  assert.equal(cr.verdict.verdict, "changes-requested");
+  assert.equal(cr.note, undefined);
+});
+
+test(
+  "runReviewStage treats approve + critical/important as changes-requested with a stderr note",
+  makeEnv(async (dir) => {
+    for (const severity of ["critical", "important"]) {
+      const payload = { ...APPROVE, findings: [finding(severity)] };
+      const { queryFn, calls } = scripted([asFence(payload)]);
+      const opts = base(dir, { range: "main..HEAD", queryFn, execFn: gitDiff });
+      const res = await runReviewStage(opts);
+      assert.equal(res.exitCode, 1);
+      assert.equal(calls.length, 1);
+      assert.equal(JSON.parse(opts.stdout.text()).verdict, "changes-requested");
+      assert.match(
+        opts.stderr.text(),
+        /approve verdict contradicts 1 critical\/important findings; treating as changes-requested/
+      );
+    }
+  })
+);
+
+test(
+  "runReviewStage keeps approve with minors only and prints no note",
+  makeEnv(async (dir) => {
+    const { queryFn } = scripted([asFence({ ...APPROVE, findings: [finding("minor")] })]);
+    const opts = base(dir, { range: "main..HEAD", queryFn, execFn: gitDiff });
+    const res = await runReviewStage(opts);
+    assert.equal(res.exitCode, 0);
+    assert.equal(JSON.parse(opts.stdout.text()).verdict, "approve");
+    assert.equal(opts.stderr.text(), "");
+  })
+);
+
+test(
+  "runReviewStage changes-requested + critical is unchanged and prints no note",
+  makeEnv(async (dir) => {
+    const { queryFn } = scripted([asFence({ ...CHANGES, findings: [finding("critical")] })]);
+    const opts = base(dir, { range: "main..HEAD", queryFn, execFn: gitDiff });
+    const res = await runReviewStage(opts);
+    assert.equal(res.exitCode, 1);
+    assert.equal(opts.stderr.text(), "");
+  })
 );

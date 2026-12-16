@@ -330,9 +330,12 @@ export async function runReviewStage(opts) {
       retryPromptFor: buildReviewFormatRetryPrompt,
       validate: (raw) => {
         const parsed = parseVerdict(raw);
-        return parsed.ok ? { ok: true, verdict: parsed.verdict } : parsed;
+        return parsed.ok
+          ? { ok: true, verdict: parsed.verdict, note: parsed.note }
+          : parsed;
       },
     });
+    emit(streams.stderr, checked.note);
     const json = JSON.stringify(checked.verdict, null, 2);
     emit(streams.stdout, json);
     return {
