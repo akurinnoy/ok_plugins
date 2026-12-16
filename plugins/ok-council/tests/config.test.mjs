@@ -1,16 +1,43 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   DEFAULT_BASE_URL,
   DEFAULT_TIMEOUT_MS,
   BUILTIN_PRESETS,
+  PLUGIN_VERSION,
+  CONFIG_TEMPLATE,
+  stripJsoncComments,
+  ensureConfigFile,
   resolveDataRoot,
   loadConfig,
   resolvePreset,
 } from "../lib/config.mjs";
+
+function makeDataRoot(prefix = "ok-council-cfg-") {
+  return mkdtempSync(join(tmpdir(), prefix));
+}
+
+function captureStderr() {
+  const chunks = [];
+  return {
+    stderr: {
+      write(chunk) {
+        chunks.push(String(chunk));
+      },
+    },
+    text: () => chunks.join(""),
+  };
+}
 
 test("defaults: 600s timeout, ~/.ok-council root, balanced default, exact wire IDs", () => {
   assert.equal(DEFAULT_BASE_URL, "https://api.enmaas.devshift.net");
@@ -18,10 +45,16 @@ test("defaults: 600s timeout, ~/.ok-council root, balanced default, exact wire I
   assert.match(resolveDataRoot({}), /\.ok-council$/);
   assert.equal(resolveDataRoot({ OK_COUNCIL_HOME: "/tmp/custom" }), "/tmp/custom");
 
-  const cfg = loadConfig({ dataRoot: "/tmp/nonexistent-ok-council", env: {} });
-  assert.equal(cfg.defaultPreset, "balanced");
-  assert.equal(cfg.baseUrl, "https://api.enmaas.devshift.net");
-  assert.equal(cfg.timeoutMs, 600_000);
+  const dir = makeDataRoot();
+  try {
+    const cfg = loadConfig({ dataRoot: dir, env: {} });
+    assert.equal(cfg.defaultPreset, "balanced");
+    assert.equal(cfg.baseUrl, "https://api.enmaas.devshift.net");
+    assert.equal(cfg.timeoutMs, 600_000);
+    assert.deepEqual(cfg.overrides, []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 
   assert.equal(BUILTIN_PRESETS.hosted.chairman, "rotate");
   assert.deepEqual(
@@ -126,46 +159,265 @@ test("defaults: 600s timeout, ~/.ok-council root, balanced default, exact wire I
   );
 });
 
-test("loadConfig merges user config.json overrides and validates >=2 models", () => {
-  const dir = mkdtempSync(join(tmpdir(), "ok-council-cfg-"));
+test("PLUGIN_VERSION matches package.json", () => {
+  const pkg = JSON.parse(
+    readFileSync(new URL("../package.json", import.meta.url), "utf8")
+  );
+  assert.equal(PLUGIN_VERSION, "2.1.0");
+  assert.equal(pkg.version, "2.1.0");
+  assert.equal(pkg.version, PLUGIN_VERSION);
+});
+
+test("CONFIG_TEMPLATE round-trips: as-shipped parses to the stamp only; uncommented line parses with defaultPreset", () => {
+  // As shipped: the only active key is the version stamp; the commented
+  // defaultPreset line (trailing comma inside the comment) must strip away.
+  assert.deepEqual(JSON.parse(stripJsoncComments(CONFIG_TEMPLATE)), {
+    $generatedBy: "ok-council@2.1.0",
+  });
+
+  // Uncommenting the single template line must yield valid JSON, because the
+  // trailing comma lives inside the comment and precedes the active stamp.
+  const uncommented = CONFIG_TEMPLATE.replace(
+    '// "defaultPreset": "balanced",',
+    '"defaultPreset": "balanced",'
+  );
+  assert.notEqual(uncommented, CONFIG_TEMPLATE);
+  assert.deepEqual(JSON.parse(stripJsoncComments(uncommented)), {
+    defaultPreset: "balanced",
+    $generatedBy: "ok-council@2.1.0",
+  });
+});
+
+test("stripJsoncComments is string-aware: URLs, escaped quotes survive; full-line, trailing, and EOF comments strip", () => {
+  const jsonc = [
+    "{",
+    '  "baseUrl": "https://api.enmaas.devshift.net", // trailing comment',
+    "  // full-line comment",
+    '  "note": "contains // slashes and \\"escaped quotes\\""',
+    "}",
+  ].join("\n");
+  assert.deepEqual(JSON.parse(stripJsoncComments(jsonc)), {
+    baseUrl: "https://api.enmaas.devshift.net",
+    note: 'contains // slashes and "escaped quotes"',
+  });
+
+  // An escaped backslash before the closing quote must not swallow the quote.
+  assert.equal(
+    stripJsoncComments(String.raw`{"path": "C:\\dir\\"}`),
+    String.raw`{"path": "C:\\dir\\"}`
+  );
+
+  // Comment at EOF without a trailing newline must not crash or survive.
+  assert.deepEqual(JSON.parse(stripJsoncComments('{"a": 1} // eof comment')), {
+    a: 1,
+  });
+});
+
+test("ensureConfigFile creates the template when missing, never overwrites, and degrades silently", () => {
+  const dir = makeDataRoot("ok-council-ensure-");
   try {
+    const configPath = join(dir, "config.json");
+
+    // Missing → created with the template content
+    const created = ensureConfigFile(dir);
+    assert.equal(created.created, true);
+    assert.equal(created.configPath, configPath);
+    assert.equal(created.error, undefined);
+    assert.equal(readFileSync(configPath, "utf8"), CONFIG_TEMPLATE);
+
+    // Pre-existing content stays byte-identical
+    writeFileSync(configPath, '{ "defaultPreset": "hosted" }\n', "utf8");
+    const existing = ensureConfigFile(dir);
+    assert.equal(existing.created, false);
+    assert.equal(existing.configPath, configPath);
+    assert.equal(existing.error, undefined);
+    assert.equal(readFileSync(configPath, "utf8"), '{ "defaultPreset": "hosted" }\n');
+
+    // Custom configPath is honored
+    const customPath = join(dir, "custom-config.json");
+    const custom = ensureConfigFile(dir, { configPath: customPath });
+    assert.equal(custom.created, true);
+    assert.equal(custom.configPath, customPath);
+    assert.equal(readFileSync(customPath, "utf8"), CONFIG_TEMPLATE);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+
+  // Read-only data root → { created: false, error } without throwing
+  const roDir = makeDataRoot("ok-council-readonly-");
+  try {
+    chmodSync(roDir, 0o500);
+    const result = ensureConfigFile(roDir);
+    assert.equal(result.created, false);
+    assert.equal(result.configPath, join(roDir, "config.json"));
+    assert.ok(
+      typeof result.error === "string" && result.error.length > 0,
+      "Expected a captured error message"
+    );
+    assert.equal(existsSync(join(roDir, "config.json")), false);
+
+    // Read-only parent → mkdir failure is also captured, never thrown
+    const nested = ensureConfigFile(join(roDir, "nested"));
+    assert.equal(nested.created, false);
+    assert.ok(typeof nested.error === "string" && nested.error.length > 0);
+    assert.equal(existsSync(join(roDir, "nested")), false);
+  } finally {
+    chmodSync(roDir, 0o700);
+    rmSync(roDir, { recursive: true, force: true });
+  }
+});
+
+test("loadConfig honors defaultPreset and keeps strict validation", () => {
+  const dir = makeDataRoot("ok-council-onekey-");
+  try {
+    // User-set defaultPreset is honored and recorded in overrides
     writeFileSync(
       join(dir, "config.json"),
-      JSON.stringify({
-        defaultPreset: "frontier",
-        timeoutMs: 720_000,
-        presets: {
-          frontier: { chairman: "claude-opus-5-5" },
-        },
-      })
+      JSON.stringify({ defaultPreset: "hosted" })
     );
     const cfg = loadConfig({ dataRoot: dir, env: {} });
-    assert.equal(cfg.defaultPreset, "frontier");
-    assert.equal(cfg.timeoutMs, 720_000);
-    assert.equal(resolvePreset(cfg).chairman, "claude-opus-5-5");
-    assert.equal(resolvePreset(cfg, "frontier").models.length, 4);
-    assert.throws(() => resolvePreset(cfg, "missing"), /Unknown preset/);
+    assert.equal(cfg.defaultPreset, "hosted");
+    assert.deepEqual(cfg.overrides, ["defaultPreset"]);
+    assert.equal(resolvePreset(cfg).name, "hosted");
 
+    // Unknown preset value still throws the descriptive error listing presets
     writeFileSync(
       join(dir, "config.json"),
-      JSON.stringify({
-        presets: {
-          broken: {
-            models: [
-              { name: "one", modelId: "x", provider: "p", protocol: "openai-chat" },
-            ],
-          },
-        },
-      })
+      JSON.stringify({ defaultPreset: "bogus" })
     );
-    assert.throws(() => loadConfig({ dataRoot: dir, env: {} }), /at least 2 models/i);
+    assert.throws(
+      () => loadConfig({ dataRoot: dir, env: {} }),
+      /Unknown defaultPreset "bogus"\. Available presets: hosted, balanced, frontier/
+    );
+
+    // Non-string defaultPreset still throws
+    writeFileSync(
+      join(dir, "config.json"),
+      JSON.stringify({ defaultPreset: 42 })
+    );
+    assert.throws(
+      () => loadConfig({ dataRoot: dir, env: {} }),
+      /"defaultPreset" must be a non-empty string/
+    );
+
+    // Missing config → built-in defaults, no overrides, template bootstrapped silently
+    const fresh = makeDataRoot("ok-council-bootstrap-");
+    try {
+      const { stderr, text } = captureStderr();
+      const freshCfg = loadConfig({ dataRoot: fresh, env: {}, stderr });
+      assert.equal(freshCfg.defaultPreset, "balanced");
+      assert.deepEqual(freshCfg.overrides, []);
+      assert.equal(
+        readFileSync(join(fresh, "config.json"), "utf8"),
+        CONFIG_TEMPLATE
+      );
+      assert.equal(text(), "");
+    } finally {
+      rmSync(fresh, { recursive: true, force: true });
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test("ENMAAS_BASE_URL override, protocol validation, and BUILTIN_PRESETS immutability", () => {
-  const dir = mkdtempSync(join(tmpdir(), "ok-council-cfg-extra-"));
+test("loadConfig ignores removed keys with warning hints and uses built-in defaults", () => {
+  const dir = makeDataRoot("ok-council-legacy-");
+  try {
+    // A 2.0.0-era config full of now-removed keys
+    writeFileSync(
+      join(dir, "config.json"),
+      JSON.stringify({
+        presets: { balanced: { chairman: "rotate" } },
+        timeoutMs: 123456,
+        baseUrl: "https://example.invalid",
+      })
+    );
+    const { stderr, text } = captureStderr();
+    const cfg = loadConfig({ dataRoot: dir, env: {}, stderr });
+    assert.equal(cfg.timeoutMs, DEFAULT_TIMEOUT_MS);
+    assert.equal(cfg.baseUrl, DEFAULT_BASE_URL);
+    assert.deepEqual(cfg.overrides, []);
+    assert.deepEqual(cfg.presets, BUILTIN_PRESETS);
+
+    const errText = text();
+    assert.ok(
+      errText.includes(
+        '[ok-council] warning: config.json key "presets" is no longer supported; use --preset <name> per run, or open a PR to change preset contents (ignored)'
+      ),
+      `Expected presets hint in stderr, got: ${errText}`
+    );
+    assert.ok(
+      errText.includes(
+        '[ok-council] warning: config.json key "timeoutMs" is no longer supported; use --timeout-ms (ignored)'
+      ),
+      `Expected timeoutMs hint in stderr, got: ${errText}`
+    );
+    assert.ok(
+      errText.includes(
+        '[ok-council] warning: config.json key "baseUrl" is no longer supported; use the ENMAAS_BASE_URL environment variable (ignored)'
+      ),
+      `Expected baseUrl hint in stderr, got: ${errText}`
+    );
+
+    // ENMAAS_BASE_URL still wins over the (now ignored) config baseUrl
+    const envCfg = loadConfig({
+      dataRoot: dir,
+      env: { ENMAAS_BASE_URL: "https://mock.enmaas.local" },
+      stderr,
+    });
+    assert.equal(envCfg.baseUrl, "https://mock.enmaas.local");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("loadConfig warns on unknown keys and stays silent on $-metadata", () => {
+  const dir = makeDataRoot("ok-council-unknown-");
+  try {
+    // Unknown key warns; mismatched $generatedBy stamp notes; neither throws
+    writeFileSync(
+      join(dir, "config.json"),
+      JSON.stringify({ bogus: 1, $generatedBy: "ok-council@1.9.0" })
+    );
+    const { stderr, text } = captureStderr();
+    const cfg = loadConfig({ dataRoot: dir, env: {}, stderr });
+    assert.equal(cfg.defaultPreset, "balanced");
+    assert.deepEqual(cfg.overrides, []);
+
+    const errText = text();
+    assert.ok(
+      errText.includes(
+        '[ok-council] warning: unknown config.json key "bogus" (supported keys: defaultPreset) (ignored)'
+      ),
+      `Expected unknown-key warning in stderr, got: ${errText}`
+    );
+    assert.ok(
+      errText.includes(
+        "[ok-council] note: config.json was generated by ok-council@1.9.0; this is ok-council@2.1.0. Run `node scripts/council.mjs config reset` to regenerate."
+      ),
+      `Expected version-mismatch note in stderr, got: ${errText}`
+    );
+    assert.ok(
+      !errText.includes('"$generatedBy"'),
+      "$-prefixed keys must stay silent"
+    );
+
+    // A stamp matching the current version produces no note
+    writeFileSync(
+      join(dir, "config.json"),
+      JSON.stringify({ $generatedBy: "ok-council@2.1.0", $extra: "meta" })
+    );
+    const { stderr: stderr2, text: text2 } = captureStderr();
+    const cfg2 = loadConfig({ dataRoot: dir, env: {}, stderr: stderr2 });
+    assert.equal(text2(), "");
+    assert.deepEqual(cfg2.overrides, []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("ENMAAS_BASE_URL override and BUILTIN_PRESETS immutability", () => {
+  const dir = makeDataRoot("ok-council-cfg-extra-");
   try {
     const envCfg = loadConfig({
       dataRoot: dir,
@@ -182,167 +434,6 @@ test("ENMAAS_BASE_URL override, protocol validation, and BUILTIN_PRESETS immutab
     assert.equal(BUILTIN_PRESETS.frontier.chairman, "rotate");
     assert.equal(BUILTIN_PRESETS.frontier.models[0].effort, "medium");
     assert.equal(BUILTIN_PRESETS.hosted.models.length, 3);
-
-    // Custom configPath + baseUrl in config.json + protocol validation
-    const customConfigPath = join(dir, "custom-config.json");
-    writeFileSync(
-      customConfigPath,
-      JSON.stringify({
-        baseUrl: "https://file.enmaas.local",
-        presets: {
-          badProto: {
-            models: [
-              { name: "a", modelId: "a", provider: "p", protocol: "openai-chat" },
-              { name: "b", modelId: "b", provider: "p", protocol: "grpc-stream" },
-            ],
-          },
-        },
-      })
-    );
-    assert.throws(
-      () => loadConfig({ configPath: customConfigPath, env: {} }),
-      /protocol/i
-    );
-
-    writeFileSync(
-      customConfigPath,
-      JSON.stringify({
-        baseUrl: "https://file.enmaas.local",
-      })
-    );
-    const fileCfg = loadConfig({ configPath: customConfigPath, env: {} });
-    assert.equal(fileCfg.baseUrl, "https://file.enmaas.local");
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test("validatePreset: rejects duplicate model.name and invalid chairman pin while accepting name/modelId/rotate", () => {
-  const dir = mkdtempSync(join(tmpdir(), "ok-council-cfg-preset-val-"));
-  try {
-    const configPath = join(dir, "config.json");
-
-    // 1. Duplicate model.name (including whitespace-padded duplicate) throws
-    writeFileSync(
-      configPath,
-      JSON.stringify({
-        presets: {
-          dupPreset: {
-            chairman: "rotate",
-            models: [
-              {
-                name: "advisor-a",
-                modelId: "model-1",
-                provider: "p1",
-                protocol: "openai-chat",
-              },
-              {
-                name: " advisor-a ",
-                modelId: "model-2",
-                provider: "p2",
-                protocol: "openai-responses",
-              },
-            ],
-          },
-        },
-      })
-    );
-    assert.throws(
-      () => loadConfig({ configPath, env: {} }),
-      /duplicate model name "advisor-a"/i
-    );
-
-    // 2. Invalid chairman pin on custom preset throws
-    writeFileSync(
-      configPath,
-      JSON.stringify({
-        presets: {
-          badChair: {
-            chairman: "nonexistent-model",
-            models: [
-              {
-                name: "advisor-a",
-                modelId: "model-1",
-                provider: "p1",
-                protocol: "openai-chat",
-              },
-              {
-                name: "advisor-b",
-                modelId: "model-2",
-                provider: "p2",
-                protocol: "openai-chat",
-              },
-            ],
-          },
-        },
-      })
-    );
-    assert.throws(
-      () => loadConfig({ configPath, env: {} }),
-      /invalid chairman "nonexistent-model"/i
-    );
-
-    // 3. Invalid chairman override on built-in preset throws
-    writeFileSync(
-      configPath,
-      JSON.stringify({
-        presets: {
-          hosted: {
-            chairman: "claude-opus-5.5",
-          },
-        },
-      })
-    );
-    assert.throws(
-      () => loadConfig({ configPath, env: {} }),
-      /invalid chairman "claude-opus-5\.5"/i
-    );
-
-    // 4. Valid chairman pin by model.name and by model.modelId both succeed
-    writeFileSync(
-      configPath,
-      JSON.stringify({
-        presets: {
-          byName: {
-            chairman: "advisor-b",
-            models: [
-              {
-                name: "advisor-a",
-                modelId: "wire-1",
-                provider: "p1",
-                protocol: "openai-chat",
-              },
-              {
-                name: "advisor-b",
-                modelId: "wire-2",
-                provider: "p2",
-                protocol: "openai-chat",
-              },
-            ],
-          },
-          byModelId: {
-            chairman: "wire-1",
-            models: [
-              {
-                name: "advisor-a",
-                modelId: "wire-1",
-                provider: "p1",
-                protocol: "openai-chat",
-              },
-              {
-                name: "advisor-b",
-                modelId: "wire-2",
-                provider: "p2",
-                protocol: "openai-chat",
-              },
-            ],
-          },
-        },
-      })
-    );
-    const validCfg = loadConfig({ configPath, env: {} });
-    assert.equal(resolvePreset(validCfg, "byName").chairman, "advisor-b");
-    assert.equal(resolvePreset(validCfg, "byModelId").chairman, "wire-1");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

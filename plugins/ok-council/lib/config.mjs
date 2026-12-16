@@ -1,15 +1,17 @@
-import { existsSync, readFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
+export const PLUGIN_VERSION = "2.1.0";
+
 export const DEFAULT_BASE_URL = "https://api.enmaas.devshift.net";
 export const DEFAULT_TIMEOUT_MS = 600_000;
-
-const VALID_PROTOCOLS = new Set([
-  "anthropic-messages",
-  "openai-responses",
-  "openai-chat",
-]);
 
 function deepFreeze(value) {
   if (value && typeof value === "object") {
@@ -142,121 +144,98 @@ function clonePreset(preset) {
   };
 }
 
-function validateModelSpec(presetName, rawModel, index) {
-  if (!isPlainObject(rawModel)) {
-    throw new Error(
-      `Preset "${presetName}" model at index ${index} must be an object`
-    );
-  }
-  if (typeof rawModel.name !== "string" || rawModel.name.trim().length === 0) {
-    throw new Error(
-      `Preset "${presetName}" model at index ${index} must define a non-empty "name"`
-    );
-  }
-  if (
-    typeof rawModel.modelId !== "string" ||
-    rawModel.modelId.trim().length === 0
-  ) {
-    throw new Error(
-      `Preset "${presetName}" model "${rawModel.name}" must define a non-empty "modelId"`
-    );
-  }
-  const provider =
-    rawModel.provider === undefined ? "custom" : rawModel.provider;
-  if (typeof provider !== "string" || provider.trim().length === 0) {
-    throw new Error(
-      `Preset "${presetName}" model "${rawModel.name}" must define a non-empty "provider"`
-    );
-  }
-  if (
-    typeof rawModel.protocol !== "string" ||
-    !VALID_PROTOCOLS.has(rawModel.protocol)
-  ) {
-    throw new Error(
-      `Preset "${presetName}" model "${rawModel.name}" has invalid protocol "${rawModel.protocol}". Expected one of: ${[...VALID_PROTOCOLS].join(", ")}`
-    );
-  }
+export const CONFIG_TEMPLATE = `// ok-council configuration.
+// The only setting is the default preset: hosted | balanced | frontier.
+// Defaults live in the plugin code. Other keys are ignored with a warning.
+// Regenerate with: node scripts/council.mjs config reset
+{
+  // "defaultPreset": "balanced",
+  "$generatedBy": "ok-council@${PLUGIN_VERSION}"
+}
+`;
 
-  const normalized = {
-    name: rawModel.name.trim(),
-    modelId: rawModel.modelId.trim(),
-    provider: provider.trim(),
-    protocol: rawModel.protocol,
-  };
-
-  if (rawModel.effort !== undefined) {
-    if (
-      typeof rawModel.effort !== "string" ||
-      rawModel.effort.trim().length === 0
-    ) {
-      throw new Error(
-        `Preset "${presetName}" model "${rawModel.name}" has invalid "effort"`
-      );
+// Single-pass, string-aware // comment stripper: comment markers inside
+// double-quoted strings (URLs, "//" literals) are preserved verbatim, while
+// // outside strings removes everything up to (not including) the newline.
+export function stripJsoncComments(text) {
+  if (typeof text !== "string") {
+    return text;
+  }
+  let out = "";
+  let inString = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inString) {
+      out += ch;
+      if (ch === "\\") {
+        if (i + 1 < text.length) {
+          out += text[i + 1];
+          i += 1;
+        }
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
     }
-    normalized.effort = rawModel.effort.trim();
-  }
-
-  if (rawModel.timeoutMs !== undefined) {
-    if (
-      typeof rawModel.timeoutMs !== "number" ||
-      !Number.isFinite(rawModel.timeoutMs) ||
-      rawModel.timeoutMs <= 0
-    ) {
-      throw new Error(
-        `Preset "${presetName}" model "${rawModel.name}" must have a positive numeric "timeoutMs"`
-      );
+    if (ch === '"') {
+      inString = true;
+      out += ch;
+      continue;
     }
-    normalized.timeoutMs = rawModel.timeoutMs;
+    if (ch === "/" && text[i + 1] === "/") {
+      while (i < text.length && text[i] !== "\n") {
+        i += 1;
+      }
+      if (i < text.length) {
+        out += "\n";
+      }
+      continue;
+    }
+    out += ch;
   }
-
-  return normalized;
+  return out;
 }
 
-function validatePreset(presetName, rawPreset) {
-  if (!isPlainObject(rawPreset)) {
-    throw new Error(`Preset "${presetName}" must be an object`);
-  }
-  if (
-    typeof rawPreset.chairman !== "string" ||
-    rawPreset.chairman.trim().length === 0
-  ) {
-    throw new Error(
-      `Preset "${presetName}" must define a non-empty "chairman" string`
-    );
-  }
-  if (!Array.isArray(rawPreset.models) || rawPreset.models.length < 2) {
-    throw new Error(
-      `Preset "${presetName}" must define at least 2 models`
-    );
-  }
-
-  const chairman = rawPreset.chairman.trim();
-  const seenNames = new Set();
-  const models = rawPreset.models.map((m, idx) => {
-    const normalized = validateModelSpec(presetName, m, idx);
-    if (seenNames.has(normalized.name)) {
-      throw new Error(
-        `Preset "${presetName}" contains duplicate model name "${normalized.name}"`
-      );
+// Best-effort bootstrap: write the commented template when config.json is
+// missing. Never overwrites and never throws — any failure is returned.
+export function ensureConfigFile(dataRoot, opts = {}) {
+  const configPath = opts?.configPath ?? join(dataRoot, "config.json");
+  try {
+    if (existsSync(configPath)) {
+      return { created: false, configPath };
     }
-    seenNames.add(normalized.name);
-    return normalized;
-  });
-
-  if (
-    chairman !== "rotate" &&
-    !models.some((m) => m.name === chairman || m.modelId === chairman)
-  ) {
-    throw new Error(
-      `Preset "${presetName}" has invalid chairman "${chairman}". Expected "rotate" or one of: ${models.map((m) => m.name).join(", ")}`
-    );
+    mkdirSync(dataRoot, { recursive: true });
+    writeFileSync(configPath, CONFIG_TEMPLATE, "utf8");
+    return { created: true, configPath };
+  } catch (err) {
+    return {
+      created: false,
+      configPath,
+      error: err instanceof Error ? err.message : String(err),
+    };
   }
+}
 
-  return {
-    name: presetName,
-    chairman,
-    models,
-  };
+// Back up the existing config.json (config.json.bak-<YYYYMMDD>, with -2, -3,
+// ... suffixes on same-day collisions), then write a fresh template. Unlike
+// the silent bootstrap, this throws when the write fails.
+export function resetConfigFile(dataRoot, opts = {}) {
+  const configPath = opts?.configPath ?? join(dataRoot, "config.json");
+  let backedUpTo = null;
+  if (existsSync(configPath)) {
+    const stamp = new Date().toISOString().slice(0, 10).replaceAll("-", "");
+    let candidate = `${configPath}.bak-${stamp}`;
+    let suffix = 2;
+    while (existsSync(candidate)) {
+      candidate = `${configPath}.bak-${stamp}-${suffix}`;
+      suffix += 1;
+    }
+    renameSync(configPath, candidate);
+    backedUpTo = candidate;
+  }
+  mkdirSync(dataRoot, { recursive: true });
+  writeFileSync(configPath, CONFIG_TEMPLATE, "utf8");
+  return { backedUpTo, configPath };
 }
 
 export function resolveDataRoot(env = process.env) {
@@ -273,12 +252,33 @@ export function resolveDataRoot(env = process.env) {
   return join(home, ".ok-council");
 }
 
+// Replacement hints for keys honored by <= 2.0.0 configs. Every non-defaultPreset,
+// non-$-prefixed key warns to stderr and is ignored — never throws.
+const REMOVED_KEY_HINTS = {
+  presets: "use --preset <name> per run, or open a PR to change preset contents",
+  timeoutMs: "use --timeout-ms",
+  baseUrl: "use the ENMAAS_BASE_URL environment variable",
+};
+
 export function loadConfig(opts = {}) {
   const env = opts?.env ?? process.env;
   const dataRoot = opts?.dataRoot ?? resolveDataRoot(env);
   const configPath = opts?.configPath ?? join(dataRoot, "config.json");
+  const stderr = opts?.stderr ?? process.stderr;
+
+  const emit = (message) => {
+    try {
+      stderr.write(`${message}\n`);
+    } catch {
+      // Diagnostics must never break config loading.
+    }
+  };
 
   let userConfig = {};
+  if (!existsSync(configPath)) {
+    // Lazy bootstrap of the commented template; failures are ignored.
+    ensureConfigFile(dataRoot, { configPath });
+  }
   if (existsSync(configPath)) {
     let rawText;
     try {
@@ -290,7 +290,7 @@ export function loadConfig(opts = {}) {
     }
     let parsed;
     try {
-      parsed = JSON.parse(rawText);
+      parsed = JSON.parse(stripJsoncComments(rawText));
     } catch (err) {
       throw new Error(
         `Invalid JSON in council config at ${configPath}: ${err.message}`
@@ -309,31 +309,20 @@ export function loadConfig(opts = {}) {
     presets[key] = clonePreset(preset);
   }
 
-  if (userConfig.presets !== undefined) {
-    if (!isPlainObject(userConfig.presets)) {
-      throw new Error(`"presets" in ${configPath} must be an object`);
+  const overrides = [];
+  for (const key of Object.keys(userConfig)) {
+    if (key === "defaultPreset" || key.startsWith("$")) {
+      continue;
     }
-    for (const [presetName, override] of Object.entries(userConfig.presets)) {
-      if (!isPlainObject(override)) {
-        throw new Error(`Preset "${presetName}" in ${configPath} must be an object`);
-      }
-      const base = presets[presetName];
-      const merged = {
-        name: presetName,
-        chairman:
-          override.chairman !== undefined
-            ? override.chairman
-            : base
-              ? base.chairman
-              : "rotate",
-        models:
-          override.models !== undefined
-            ? override.models
-            : base
-              ? base.models
-              : undefined,
-      };
-      presets[presetName] = validatePreset(presetName, merged);
+    const hint = REMOVED_KEY_HINTS[key];
+    if (hint !== undefined) {
+      emit(
+        `[ok-council] warning: config.json key "${key}" is no longer supported; ${hint} (ignored)`
+      );
+    } else {
+      emit(
+        `[ok-council] warning: unknown config.json key "${key}" (supported keys: defaultPreset) (ignored)`
+      );
     }
   }
 
@@ -350,42 +339,34 @@ export function loadConfig(opts = {}) {
       `Unknown defaultPreset "${normalizedDefaultPreset}". Available presets: ${Object.keys(presets).join(", ")}`
     );
   }
-
-  const timeoutMs =
-    userConfig.timeoutMs !== undefined
-      ? userConfig.timeoutMs
-      : DEFAULT_TIMEOUT_MS;
-  if (
-    typeof timeoutMs !== "number" ||
-    !Number.isFinite(timeoutMs) ||
-    timeoutMs <= 0
-  ) {
-    throw new Error(`"timeoutMs" must be a positive finite number`);
+  if (userConfig.defaultPreset !== undefined) {
+    overrides.push("defaultPreset");
   }
 
-  let baseUrl = DEFAULT_BASE_URL;
-  if (userConfig.baseUrl !== undefined) {
-    if (
-      typeof userConfig.baseUrl !== "string" ||
-      userConfig.baseUrl.trim().length === 0
-    ) {
-      throw new Error(`"baseUrl" must be a non-empty string`);
+  const stamp = userConfig.$generatedBy;
+  if (typeof stamp === "string") {
+    const atIndex = stamp.lastIndexOf("@");
+    const stampVersion = atIndex === -1 ? stamp : stamp.slice(atIndex + 1);
+    if (stampVersion !== PLUGIN_VERSION) {
+      emit(
+        `[ok-council] note: config.json was generated by ${stamp}; this is ok-council@${PLUGIN_VERSION}. Run \`node scripts/council.mjs config reset\` to regenerate.`
+      );
     }
-    baseUrl = userConfig.baseUrl.trim();
   }
-  if (
+
+  const baseUrl =
     typeof env?.ENMAAS_BASE_URL === "string" &&
     env.ENMAAS_BASE_URL.trim().length > 0
-  ) {
-    baseUrl = env.ENMAAS_BASE_URL.trim();
-  }
+      ? env.ENMAAS_BASE_URL.trim()
+      : DEFAULT_BASE_URL;
 
   return {
     dataRoot,
     baseUrl,
-    timeoutMs,
+    timeoutMs: DEFAULT_TIMEOUT_MS,
     defaultPreset: normalizedDefaultPreset,
     presets,
+    overrides,
   };
 }
 
