@@ -45,7 +45,8 @@ const USAGE_TEXT = [
   "Environment:",
   "  ENMAAS_API_KEY       Required for EnMaaS-backed stages",
   "  ENMAAS_BASE_URL      Optional EnMaaS gateway URL override",
-  "  OK_ISSUE_CYCLE_HOME  Optional data directory (default: ~/.ok-issue-cycle)",
+  "  OK_ISSUE_CYCLE_HOME  Optional data directory (default: ${OK_PLUGINS_HOME:-~/.ok-plugins}/ok-issue-cycle)",
+  "  OK_PLUGINS_HOME      Shared root for all ok-* plugins (default: ~/.ok-plugins); ok-issue-cycle data lives at <root>/ok-issue-cycle",
   "",
 ].join("\n");
 

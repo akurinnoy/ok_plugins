@@ -72,4 +72,4 @@ If the command exits with code `2` reporting a missing `ENMAAS_API_KEY`, stop an
 ## Step 5: Present the Verdict
 
 1. Present the Markdown verdict returned on `stdout` directly in your reply (preserving the council metadata header, agreements, clashes, blind spots, recommendation, first next step, and sources).
-2. **Never** create HTML report files in the user's project directory. Run logs and raw transcripts are persisted automatically under `${OK_COUNCIL_HOME:-$HOME/.ok-council}/logs/`.
+2. **Never** create HTML report files in the user's project directory. Run logs and raw transcripts are persisted automatically under `${OK_COUNCIL_HOME:-${OK_PLUGINS_HOME:-$HOME/.ok-plugins}/ok-council}/logs/`.

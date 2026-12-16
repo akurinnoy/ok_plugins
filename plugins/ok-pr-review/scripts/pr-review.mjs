@@ -113,7 +113,7 @@ const USAGE_TEXT = [
   "  --delta                               Incremental re-review mode",
   "  --budget <n>                          Max inline comment budget (default: 12)",
   "  --timeout-ms <ms>                     Per-request EnMaaS timeout in ms (default: 600000)",
-  "  --data-root <dir>                     Override data root (default: ${OK_PR_REVIEW_HOME:-~/.ok-pr-review})",
+  "  --data-root <dir>                     Override data root (default: ${OK_PR_REVIEW_HOME:-${OK_PLUGINS_HOME:-~/.ok-plugins}/ok-pr-review})",
   "  --mode <mode>                         Mode for `post` (pending|comment|request-changes|approve) or `learn-repo` (keep|regenerate|merge)",
   "  --file <path>                         Explicit markdown/JSON payload file for `post`",
   "  --dry-run                             Print GitHub review payload without calling POST API (`post`)",
@@ -123,7 +123,8 @@ const USAGE_TEXT = [
   "Environment:",
   "  ENMAAS_API_KEY                        Required for LLM stages",
   "  ENMAAS_BASE_URL                       Optional EnMaaS gateway URL override",
-  "  OK_PR_REVIEW_HOME                     Optional artifact directory override (default: ~/.ok-pr-review)",
+  "  OK_PR_REVIEW_HOME                     Optional artifact directory override (default: ${OK_PLUGINS_HOME:-~/.ok-plugins}/ok-pr-review)",
+  "  OK_PLUGINS_HOME                       Shared root for all ok-* plugins (default: ~/.ok-plugins); ok-pr-review data lives at <root>/ok-pr-review",
   "  OK_PR_REVIEW_VOICE_PROFILE            Optional markdown voice profile path override",
   "",
 ].join("\n");

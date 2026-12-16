@@ -63,7 +63,8 @@ A zero-dependency multi-harness PR review plugin (`v2.1.0`) for **Claude Code**,
   ```
 - Optional environment variables:
   - `ENMAAS_BASE_URL` — EnMaaS gateway URL override (default: `https://api.enmaas.devshift.net`)
-  - `OK_PR_REVIEW_HOME` — artifact & config root override (default: `~/.ok-pr-review`)
+  - `OK_PR_REVIEW_HOME` — artifact & config root override (default: `${OK_PLUGINS_HOME:-~/.ok-plugins}/ok-pr-review`)
+  - `OK_PLUGINS_HOME` — shared root for all ok-* plugins (default: `~/.ok-plugins`); ok-pr-review data lives at `<root>/ok-pr-review`
   - `OK_PR_REVIEW_VOICE_PROFILE` — path to a markdown voice profile for comment tone
 
 ## Installation
@@ -184,9 +185,9 @@ node plugins/ok-pr-review/scripts/pr-review.mjs post owner/repo#123 --mode pendi
 node plugins/ok-pr-review/scripts/pr-review.mjs submit owner/repo#123 987654321 comment
 ```
 
-## Configuration (`~/.ok-pr-review/config.json`)
+## Configuration (`~/.ok-plugins/ok-pr-review/config.json`)
 
-On first run the plugin writes a commented template to `~/.ok-pr-review/config.json` (resolved from `${OK_PR_REVIEW_HOME:-~/.ok-pr-review}`). The only setting is `defaultPreset` — uncomment its line to pick your default; every active value is your deliberate choice, everything else follows the plugin's built-in defaults.
+On first run the plugin writes a commented template to `~/.ok-plugins/ok-pr-review/config.json` (resolved from `${OK_PR_REVIEW_HOME:-${OK_PLUGINS_HOME:-~/.ok-plugins}/ok-pr-review}`). Earlier versions stored data at `~/.ok-pr-review`; that directory is not read or migrated — move it manually to keep your settings. The only setting is `defaultPreset` — uncomment its line to pick your default; every active value is your deliberate choice, everything else follows the plugin's built-in defaults.
 
 ```jsonc
 // ok-pr-review configuration.
@@ -240,15 +241,15 @@ There is no automatic migration between plugin versions — reset, then diff aga
 
 **Voice profile lookup order (optional, read-only):**
 1. `OK_PR_REVIEW_VOICE_PROFILE` environment variable
-2. `${OK_PR_REVIEW_HOME:-~/.ok-pr-review}/voice-profile.md`
+2. `${OK_PR_REVIEW_HOME:-${OK_PLUGINS_HOME:-~/.ok-plugins}/ok-pr-review}/voice-profile.md`
 3. `~/.claude/voice/profile.md` (automatic read-only `my-voice` fallback when present)
 
 ## Artifact Storage
 
-All review artifacts and cached worktrees are stored under `${OK_PR_REVIEW_HOME:-~/.ok-pr-review}`:
+All review artifacts and cached worktrees are stored under `${OK_PR_REVIEW_HOME:-${OK_PLUGINS_HOME:-~/.ok-plugins}/ok-pr-review}`:
 
 ```text
-~/.ok-pr-review/
+~/.ok-plugins/ok-pr-review/
 ├── .github-user
 ├── config.json                              # optional
 └── repos/{owner}/{repo}/

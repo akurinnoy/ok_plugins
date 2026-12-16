@@ -1,6 +1,6 @@
 {
   "name": "ok-pr-review",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "Multi-harness PR review suite over EnMaaS (default/mix, hosted, anthropic, openai, and google presets): summary, ensemble standard review, deep review, impact review, domain profiling, two-pass adversarial fact-checking, and human-gated GitHub review posting",
   "author": {
     "name": "Oleksii Kurinnyi"
