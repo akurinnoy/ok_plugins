@@ -52,7 +52,7 @@ No Superpowers skill other than `brainstorming` is invoked by this skill: planni
 
 ## Implementer Dispatch Table
 
-The `implementer` role is the only role that runs on a harness subagent (`planner` and `reviewer` call EnMaaS directly through the CLI and are harness-independent). Dispatch each implementer and fix subagent with the `model` below for the active harness and preset. Model IDs are looked up in the preset's `implementer` row of `node <plugin-root>/scripts/issue-cycle.mjs presets`.
+The `implementer` role is the only role that runs on a harness subagent (`planner` and `reviewer` call EnMaaS directly through the CLI and are harness-independent). Dispatch each implementer and fix subagent with the `model` resolved by the lookup rule below for the active harness and preset. The implementer's wire ID is the `Wire ID` in the preset's `implementer` row of `node <plugin-root>/scripts/issue-cycle.mjs presets`.
 
 | Preset | Implementer model | OpenCode v2 | Claude Code | Codex CLI |
 |---|---|---|---|---|
@@ -63,11 +63,13 @@ The `implementer` role is the only role that runs on a harness subagent (`planne
 
 Natural affinity: Claude Code → `anthropic` / `hosted`; Codex CLI → `hosted`; OpenCode v2 → any preset.
 
-**The table is advisory; dispatchability is attempt-and-catch.** Always attempt the dispatch with the table's ID (even where the table says "not dispatchable" — picker additions make it work). Only a **model-not-found** dispatch failure (unknown/unavailable model) triggers the fallback rule:
+**Lookup rule:** Dispatch with the harness-specific ID from the table when the cell names one; otherwise attempt the implementer's wire ID. The availability labels ("not dispatchable", "add to picker") are informational hints, not gates — always make the attempt, since picker additions make it work.
+
+**The table is advisory; dispatchability is attempt-and-catch.** Only an actual dispatch that fails with a **model-not-found** error (unknown/unavailable model) triggers the fallback rule:
 - **`--preset` was passed explicitly → STOP.** A silent substitution could route a cheap preset onto an expensive model. Tell the user the exact model ID to add to the harness config and which `--preset` alternatives work in the active harness (per the table).
 - **Preset came from `config.json` or the built-in default → warn and continue** on the harness default subagent model (omit `model`). Print one warning naming the preset, the model that failed, and the fallback.
 
-Other dispatch errors (network, rate limit, task failure) are not model-not-found: retry once, then report them to the user.
+Other dispatch errors are not model-not-found and must not trigger the fallback. **Automatic re-dispatch is allowed only for failures that provably precede execution** (argument, usage, or validation errors reported before any file edit or commit). For any other failure — network drop, rate limit, timeout, or a failed task — a subagent may already have edited files or committed, so stop, inspect each affected worktree's `git status` and the subagent's reported commits, and decide explicitly whether to resume from that state or redo it; never blind-retry.
 
 ## Phase 0: Fetch Issue, Worktree & Complexity Triage
 
@@ -132,11 +134,16 @@ Wait for the user. Do NOT continue until they reply `"proceed"` or equivalent. I
 Brainstorming is interactive and lead-driven: it runs in the main session on the lead model and no preset routing applies to it.
 
 Invoke the `brainstorming` skill with context:
-> "Design a spec for issue #`<N>`: `<title>`. `<issue-body>`. Relevant Phase-0 codebase findings: `<findings>`. If committing the approved spec, include DCO sign-off (`git commit -s`). The spec must include a `Runtime Wiring` section listing every env var export, config/hook/plugin registration, startup script change, and pipeline/dispatch change needed to activate the feature end-to-end. **Do not chain into `writing-plans` or any other planning skill when the spec is approved:** this skill's Phase 3 runs `node <plugin-root>/scripts/issue-cycle.mjs plan`, which replaces the `writing-plans` invocation. Stop after the approved spec is committed and report its path."
+> "Design a spec for issue #`<N>`: `<title>`. `<issue-body>`. Relevant Phase-0 codebase findings: `<findings>`. If committing the approved spec, include DCO sign-off (`git commit -s`). The spec must include a `Runtime Wiring` section listing every env var export, config/hook/plugin registration, startup script change, and pipeline/dispatch change needed to activate the feature end-to-end. **Do not chain into `writing-plans` or any other planning skill when the spec is approved:** this skill's Phase 3 runs `node <plugin-root>/scripts/issue-cycle.mjs plan`, which replaces the `writing-plans` invocation. Stop once the spec is approved and report its file path."
 
 `brainstorming` runs its interactive flow (questions, approaches, design doc). **Follow this skill's instruction over brainstorming's default chain**: the planner CLI replaces the `writing-plans` step, so never invoke `writing-plans` here even if `brainstorming` instructs it.
 
-**GATE 1**: Handled by `brainstorming`'s built-in user approval gate. When `brainstorming` completes, record the committed spec path as `<spec-path>`, skip Phase 2, and continue with Phase 3 (plan) using `--spec <spec-path>`.
+**GATE 1**: Handled by `brainstorming`'s built-in user approval gate. When `brainstorming` completes, record the approved spec's file path as `<spec-path>` and skip Phase 2. If `<spec-path>` is not gitignored (`! git check-ignore -q "<spec-path>"`) and `brainstorming` has not already committed it, commit it by path with DCO sign-off:
+```bash
+timeout 30 git add -- "<spec-path>"
+timeout 30 git commit -s -m "spec: <topic-slug> design for issue #<N>" -- "<spec-path>"
+```
+If the path is gitignored, make no commit. Either way, continue with Phase 3 (plan) using `--spec <spec-path>` — the spec path flows into Phase 3 regardless of whether a commit happened.
 
 ## Phase 2: Write Spec (`ok-council` path only)
 
@@ -174,17 +181,21 @@ In council mode, after GATE 1 (`proceed`):
 
 This skill runs its own implementer → review → fix loop; no other skill is invoked. Work through the tasks of `<plan-path>` in order, continuously, without pausing between tasks.
 
+A task may touch more than one repository or worktree (the primary worktree plus any secondary-repo worktrees created for this issue). Each task is reviewed per worktree.
+
 For each task:
-1. **Record the base:** `timeout 30 git rev-parse HEAD` → `<base>`.
-2. **Dispatch an implementer subagent** with `model` from the Implementer Dispatch Table (apply the attempt-and-catch fallback rule on a model-not-found failure). The prompt contains the full task text from the plan, the repo path, the relevant `CLAUDE.md` / `AGENTS.md` rules, and this TDD discipline verbatim:
-   > "Strict TDD: (1) write the failing test first; (2) run it and confirm it fails for the expected reason; (3) write the minimal code to make it pass; (4) run the tests and confirm they pass; (5) commit with `git commit -s`. Never add tests after the implementation. Wrap every shell command in `timeout <seconds>`. Do not push. Report the commit SHAs and test output."
-3. **Record the head:** `timeout 30 git rev-parse HEAD` → `<head>`. If `<head>` equals `<base>` (no commit), the implementer did not deliver — re-dispatch once, then report to the user.
-4. **Review** the task's commit range with the `reviewer` model:
+1. **Record the bases:** for every worktree in play for this issue (the primary one and each secondary-repo worktree), run `timeout 30 git rev-parse HEAD` → `<base>` keyed by worktree path.
+2. **Dispatch an implementer subagent** with `model` per the Implementer Dispatch Table lookup rule (apply the attempt-and-catch fallback rule only on a model-not-found failure). The prompt contains the full task text from the plan, the path of every worktree the task may touch, the relevant `CLAUDE.md` / `AGENTS.md` rules, and this TDD discipline verbatim:
+   > "Strict TDD: (1) write the failing test first; (2) run it and confirm it fails for the expected reason; (3) write the minimal code to make it pass; (4) run the tests and confirm they pass; (5) commit with `git commit -s`. Never add tests after the implementation. Wrap every shell command in `timeout <seconds>`. Do not push. Report the commit SHAs (per worktree) and test output."
+3. **Determine the affected worktrees:** after the subagent finishes, check every worktree in play: `timeout 30 git rev-parse HEAD` → `<head>` and `timeout 30 git status --porcelain`. A worktree is *affected* if its `<head>` differs from its `<base>` or it has uncommitted changes. Per-worktree range: `<base>..<head>`.
+   - No affected worktree (no new commits and no changes anywhere): the implementer did not deliver. Apply the retry rule from the dispatch section (inspect first; never blind-retry), then report to the user.
+   - An affected worktree with uncommitted changes and no commit: the implementer broke the commit rule — have a fix subagent commit them with `git commit -s` (or ask the user) before reviewing, then recompute that worktree's `<head>`.
+4. **Review** each affected worktree with the `reviewer` model — run the `review` stage once per affected worktree:
    ```bash
-   timeout 900 node <plugin-root>/scripts/issue-cycle.mjs review --repo <worktree-path> --range <base>..<head> --task "<task title and goal from the plan>" [--preset <name>]
+   timeout 900 node <plugin-root>/scripts/issue-cycle.mjs review --repo <worktree-path> --range <per-worktree-range> --task "<task title and goal from the plan>" [--preset <name>]
    ```
-   The verdict JSON arrives on stdout. Exit `0` → approved, move to the next task. Exit `1` → changes requested (step 5). Exit `2` → fix the invocation. Exit `3` → report the runtime failure to the user; never treat it as approval.
-5. **Fix once:** on exit `1`, dispatch a fix subagent (same `model` rule) with the verdict's `findings` and `summary`, the original task text, and the TDD discipline above; it commits its fix with `git commit -s`. Then re-run the review over `<base>..<new-head>`. If the second review still returns `1`, stop the loop and present the remaining findings to the user instead of iterating further.
+   Each verdict JSON arrives on stdout. Exit `0` → that worktree is approved. Exit `1` → changes requested (step 5). Exit `2` → fix the invocation. Exit `3` → report the runtime failure to the user; never treat it as approval. The task passes review only when every affected worktree's review approves; move to the next task only then.
+5. **Fix once:** for each worktree whose review returned `1`, dispatch a fix subagent (same `model` rule) with that worktree's `findings` and `summary`, the original task text, and the TDD discipline above; it commits its fix with `git commit -s`. Then re-run the review for that worktree over `<base>..<new-head>`. If any second review still returns `1`, stop the loop and present the remaining findings to the user instead of iterating further.
 6. Every commit in the loop is signed off (`git commit -s`); the loop commits per task, so each task ends with its own commit(s) before the next one starts.
 
 When all tasks are done, continue to Phase 5.

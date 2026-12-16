@@ -249,6 +249,22 @@ test("plugin.setup registers ok-issue-cycle with valid metadata, workflow invari
   assert.match(phase1bSection, /writing-plans/);
   assert.match(phase1bSection, /replaces/);
 
+  assert.match(
+    skill.content,
+    /Dispatch with the harness-specific ID from the table when the cell names one; otherwise attempt the implementer's wire ID/
+  );
+  assert.match(phase1bSection, /git check-ignore -q/);
+  assert.match(phase1bSection, /regardless of whether a commit happened/);
+  assert.doesNotMatch(phase1bSection, /approved spec is committed/);
+  assert.doesNotMatch(phase1bSection, /record the committed spec path/);
+  const phase4Section = skill.content.split("## Phase 4: Execute")[1]?.split("## Phase 5:")[0] ?? "";
+  assert.match(phase4Section, /every worktree/);
+  assert.match(phase4Section, /once per affected worktree/);
+  assert.match(phase4Section, /every affected worktree/);
+  assert.match(phase4Section, /--repo <worktree-path> --range <per-worktree-range>/);
+  assert.match(skill.content, /provably precede execution/);
+  assert.match(skill.content, /never blind-retry/i);
+  assert.doesNotMatch(skill.content, /retry once, then report/);
   assert.match(skill.content, /STOP/);
   assert.match(skill.content, /harness default/);
   assert.ok(
