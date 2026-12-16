@@ -8,13 +8,13 @@
   "plugins": [
     {
       "name": "ok-pr-review",
-      "description": "Two-stage PR review: standard review for correctness and security, then deep review for design quality, testing rigor, and anti-patterns",
+      "description": "Multi-harness PR review suite over EnMaaS (default/mix, hosted, anthropic, openai, and google presets): summary, ensemble standard review, deep review, impact review, domain profiling, two-pass adversarial fact-checking, and human-gated GitHub review posting",
       "author": {
         "name": "Oleksii Kurinnyi"
       },
       "source": "./plugins/ok-pr-review",
       "category": "productivity",
-      "homepage": "https://github.com/akurinnoy/ok-plugins/tree/main/plugins/ok-pr-review"
+      "homepage": "https://github.com/akurinnoy/ok_plugins/tree/main/plugins/ok-pr-review"
     },
     {
       "name": "ok-prerelease-verification",

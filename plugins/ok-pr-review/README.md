@@ -1,100 +1,276 @@
 # ok-pr-review
 
-PR review suite for Claude Code: summary, standard review, deep review, system-level impact review, domain profiling, and comment posting.
+A zero-dependency multi-harness PR review plugin (`v2.0.0`) for **Claude Code**, **Codex CLI**, and **OpenCode v2**. Runs a deterministic Node.js ESM pipeline over the **EnMaaS HTTP API** with 5 criticality-tiered presets (`default`/`--mix`, `--hosted`, `--anthropic`, `--openai`, `--google`), pinned 3-way read-only git worktree inspection (`pr`, `base`, `main`), voice-styled comment drafting, two-pass adversarial fact-checking, and human-gated GitHub review posting.
 
-## Commands
+## How It Works
 
-| Command | Description |
-|---------|-------------|
-| `/ok-pr-review:summary` | Quick pre-flight orientation - key areas, risks, reviewer/author guidance |
-| `/ok-pr-review:review` | Standard code review - correctness, security, quality, naming, comments, performance |
-| `/ok-pr-review:deep-review` | Deep analysis - design quality, anti-patterns, testing rigor |
-| `/ok-pr-review:impact` | System-level review - supply chain, RBAC, ops, compatibility |
-| `/ok-pr-review:learn-repo` | Study a repo and write a reusable domain profile |
-| `/ok-pr-review:comment` | Aggregate findings and post to GitHub as a review (pending draft or submitted) |
-
-## Workflow
-
-```
-/ok-pr-review:learn-repo owner/repo          (once per repo)
-    |
-    v
-/ok-pr-review:summary owner/repo#123        (quick orientation)
-    |
-    v
-/ok-pr-review:review owner/repo#123         (required first)
-    |
-    +---> /ok-pr-review:deep-review          (optional, needs review first)
-    +---> /ok-pr-review:impact               (optional, needs review first)
-    |
-    v
-/ok-pr-review:comment                        (aggregates all findings)
-```
-
-`summary` and `learn-repo` are independent. `deep-review` and `impact` both require `review` to run first. `comment` reads whichever findings files exist and aggregates them.
-
-## Data Storage
-
-Review artifacts are stored at `~/.claude/ok-pr-review/repos/{owner}/{repo}/`:
-- `profile.md` - domain profile (from `learn-repo`)
-- `{pr}-summary.md` - pre-flight summary
-- `{pr}-review.md` - standard review findings
-- `{pr}-deep-review.md` - deep review findings
-- `{pr}-impact.md` - system-level findings
-- `{pr}-comment.md` - prepared comments
-
-This path is stable across plugin updates.
-
-## CI Workflow (Non-Interactive)
-
-The `ci` workflow runs the full review pipeline deterministically and posts comments to GitHub automatically. No user interaction needed.
-
-```
-fetch → summary → review → deep-review + impact (parallel) → post comments
+```text
+  PR Ref (<owner>/<repo>#<N> | URL | #<N>)
+                     │
+                     ▼
+  ┌────────────────────────────────────────────────────────┐
+  │ Fetch PR Data (gh) + Linked Issues/PRs/Jira (gh/acli)  │
+  │ + Pin 3-Way Read-Only Git Worktrees (pr, base, main)   │
+  └──────────────────────────┬─────────────────────────────┘
+                             │
+                             ▼
+  ┌────────────────────────────────────────────────────────┐
+  │ 1. Summary + Scope Decision (runDeepReview, runImpact) │
+  └──────────────────────────┬─────────────────────────────┘
+                             │
+                             ▼
+  ┌────────────────────────────────────────────────────────┐
+  │ 2. Standard Review (3-model ensemble + reconcile on    │
+  │    default/hosted; 1 flagship reviewer on vendor)      │
+  └──────────────┬───────────────────────────┬─────────────┘
+                 │ (if warranted)            │ (if warranted)
+                 ▼                           ▼
+      ┌────────────────────┐      ┌────────────────────┐
+      │ 3a. Deep Review    │      │ 3b. Impact Review  │
+      │ (design & tests)   │      │ (RBAC/ops/supply)  │
+      └──────────┬─────────┘      └──────────┬─────────┘
+                 └─────────────┬─────────────┘
+                               ▼
+  ┌────────────────────────────────────────────────────────┐
+  │ 4. Draft Comments (dedup + hunk anchors + budget cap   │
+  │    + optional voice profile + strict comment-style)    │
+  └──────────────────────────┬─────────────────────────────┘
+                             │
+                             ▼
+  ┌────────────────────────────────────────────────────────┐
+  │ 5. Two-Pass Fact-Check (split-claims -> parallel       │
+  │    verify -> cross-check non-CONFIRMED -> apply-facts) │
+  └──────────────────────────┬─────────────────────────────┘
+                             │
+                             ▼
+  ┌────────────────────────────────────────────────────────┐
+  │ 6. Human Confirmation Gate -> post / submit via gh api │
+  └────────────────────────────────────────────────────────┘
 ```
 
-Invoke via the Workflow tool or from a CI pipeline:
+- **Jailed Read-Only Code Inspection:** Code-inspection stages (`review`, `deep-review`, `impact`, and `fact-check`) get a 3-tool read-only loop (`read_file`, `search_code`, `list_files`) confined via `realpath` to pinned detached checkouts (`pr`, `base`, `main`) and `{pr}-raw` / findings artifacts — never modifying the checkout or invoking arbitrary shell commands.
+- **Adversarial Fact-Checking:** Before presenting drafted comments, `fact-check` backs up `{pr}-comment-precheck.md`, splits every factual claim (`pr-code`, `base-code`, `main-code`, `discussion`, `external`), verifies claims against the pinned checkouts, cross-checks every non-`CONFIRMED` verdict with a second model, rewrites `{pr}-comment.md`, and flags any `SPLIT` claims under `## Needs a human decision` in `{pr}-fact-check.md`.
+- **Human-Gated Posting:** `pr-review.mjs run` and `draft` **never** post to GitHub. Posting (`pending`, `comment`, `request-changes`, or `approve`) only runs when you explicitly confirm in chat.
 
-```bash
-claude -p "Run the ci workflow for owner/repo#123"
-```
+## Prerequisites
 
-The workflow:
-- Fetches all PR data upfront (deterministic, not agent-driven)
-- Runs all review stages in order with parallel deep-review + impact
-- Auto-posts comments to GitHub as a submitted review
-- Returns a structured verdict
-
-A PreToolUse hook prevents review agents from modifying source code — they can only write findings files.
-
-### Interactive Mode (flow workflow)
-
-The `flow` workflow runs the review pipeline with intelligent scope decisions and produces a draft without posting:
-
-```
-fetch → summary (+ scope decision) → review → deep-review + impact (if warranted) → draft
-```
-
-The summary agent decides whether to run deep-review and/or impact based on PR size and content. After the workflow completes, review the draft and post via `/ok-pr-review:comment`.
-
-You can also invoke individual commands manually for ad-hoc use.
+- **Node.js >= 20** (built-in ESM modules only — zero npm packages).
+- **CLI tools:** `git`, `gh` (authenticated via `gh auth status`), `jq`, `awk`
+  - Optional: `rg` (`ripgrep`, with automatic pure-Node regex fallback if absent), `acli` (Atlassian CLI for optional Jira ticket context enrichment).
+- **`ENMAAS_API_KEY`** exported in your shell environment:
+  ```bash
+  export ENMAAS_API_KEY="<your-enmaas-api-key>"
+  ```
+- Optional environment variables:
+  - `ENMAAS_BASE_URL` — EnMaaS gateway URL override (default: `https://api.enmaas.devshift.net`)
+  - `OK_PR_REVIEW_HOME` — artifact & config root override (default: `~/.ok-pr-review`)
+  - `OK_PR_REVIEW_VOICE_PROFILE` — path to a markdown voice profile for comment tone
 
 ## Installation
 
-Add the marketplace in Claude Code:
+### Claude Code
 
-```
-/plugin marketplace add
-```
+Register the `ok-plugins` marketplace once, then install `ok-pr-review`:
 
-Then install the plugin:
-
-```
+```text
+/plugin marketplace add https://github.com/akurinnoy/ok_plugins
 /plugin install ok-pr-review@ok-plugins
 ```
 
-or select `ok-pr-review` from the list.
+For local development from a checkout:
+
+```bash
+claude --plugin-dir /path/to/ok_plugins/plugins/ok-pr-review
+```
+
+### Codex CLI
+
+Codex CLI reads `.claude-plugin/marketplace.json` together with `plugins/ok-pr-review/.codex-plugin/plugin.json`:
+
+```bash
+codex plugin marketplace upgrade ok-plugins
+codex plugin add ok-pr-review@ok-plugins
+```
+
+Or open `/plugins` inside Codex CLI and install **`ok-pr-review`** from the `ok-plugins` marketplace.
+
+### OpenCode v2
+
+Install directly from GitHub:
+
+```bash
+opencode plugin add "github:akurinnoy/ok_plugins#main::path:plugins/ok-pr-review"
+```
+
+Or point `opencode.jsonc` at a local checkout for development:
+
+```jsonc
+{
+  "plugins": ["/abs/path/to/ok_plugins/plugins/ok-pr-review"]
+}
+```
+
+## Built-In Presets
+
+Default preset when unspecified: **`default`** (alias: **`--mix`**).
+
+- **Cross-family presets (`default`/`--mix`, `--hosted`)** run a **3-model parallel ensemble + `reconcile`** on `review`.
+- **Single-vendor presets (`--anthropic`, `--openai`, `--google`)** run **1 flagship reviewer** on `review` and cascade mid-tier and fast models from the same vendor onto synthesis and mechanical stages.
+
+| Stage / Role | `default` (`--mix`) | `--hosted` (RITS) | `--anthropic` | `--openai` | `--google` |
+|---|---|---|---|---|---|
+| **`reviewers`** | `claude-opus-5.5` + `gpt-6.2-astra` + `gemini-4-carbon` | `inkling-2-small` + `muse-spark-open` + `glm-5.3` | `claude-opus-5.5` | `gpt-6.2-astra` | `gemini-4-carbon` |
+| **`deepReview`** | `claude-opus-5.5` | `glm-5.3` | `claude-opus-5.5` | `gpt-6.2-astra` | `gemini-4-carbon` |
+| **`impact`** | `gpt-6.2-astra` | `glm-5.3` | `claude-opus-5.5` | `gpt-6.2-sol` | `gemini-4-carbon` |
+| **`verifyCode`** | `gpt-6.2-astra` | `glm-5.3` | `claude-opus-5.5` | `gpt-6.2-astra` | `gemini-4-carbon` |
+| **`crossChecker`** | `claude-sonnet-5.5` | `inkling-2-small` | `claude-sonnet-5.5` | `gpt-6.2-sol` | `gemini-4-neon` |
+| **`synthesis`** | `claude-sonnet-5.5` | `glm-5.3` | `claude-sonnet-5.5` | `gpt-6-luna` | `gemini-4-neon` |
+| **`mechanical`** | `gemini-3.8-flash` | `deepseek-flash` | `claude-sonnet-5.5` | `gpt-5.4-mini` | `gemini-3.8-flash` |
+
+## Usage in Chat
+
+### Inline Flags & Natural Language
+
+- **Claude Code / Codex CLI:**
+  ```text
+  /ok-pr-review owner/repo#123
+  /ok-pr-review --hosted https://github.com/owner/repo/pull/123
+  /ok-pr-review --anthropic #123 --deep
+  /ok-pr-review --openai owner/repo#123 --budget 8
+  /ok-pr-review learn-repo owner/repo
+  ```
+- **OpenCode v2 (`@skill-id`):**
+  ```text
+  @ok-pr-review owner/repo#123
+  @ok-pr-review --hosted https://github.com/owner/repo/pull/123
+  @ok-pr-review --google #123
+  ```
+- **Natural language:**
+  - *"Review PR owner/repo#123"* -> `run` with `default` (`--mix`) preset
+  - *"Review this PR with hosted models"* -> `run --hosted`
+  - *"Run a deep review with Anthropic on #123"* -> `deep-review --anthropic`
+  - *"Summarize PR #123"* -> `summary`
+  - *"Redraft comments for #123 with budget 6"* -> `draft --budget 6`
+
+After `run` or `draft`, the skill presents the verdict, finding counts, fact-check summary (`confirmed / corrected / dropped / needHuman`), any `Needs a human decision` or `Dropped for budget` items, and the drafted comments from `{pr}-comment.md` — then **waits for your explicit confirmation** before posting (`pending`, `comment`, `request-changes`, or `approve`).
+
+### Direct CLI Commands
+
+```bash
+# Inspect built-in & custom presets offline
+node plugins/ok-pr-review/scripts/pr-review.mjs presets
+
+# Full interactive review pipeline (fetches, reviews, drafts, fact-checks; never posts)
+node plugins/ok-pr-review/scripts/pr-review.mjs run owner/repo#123 --mix
+
+# Individual stages
+node plugins/ok-pr-review/scripts/pr-review.mjs summary owner/repo#123
+node plugins/ok-pr-review/scripts/pr-review.mjs review owner/repo#123 --hosted
+node plugins/ok-pr-review/scripts/pr-review.mjs deep-review owner/repo#123
+node plugins/ok-pr-review/scripts/pr-review.mjs impact owner/repo#123
+node plugins/ok-pr-review/scripts/pr-review.mjs draft owner/repo#123 --budget 10
+
+# Incremental delta re-review after new commits
+node plugins/ok-pr-review/scripts/pr-review.mjs run owner/repo#123 --delta
+
+# Build or update reusable domain profile for a repository
+node plugins/ok-pr-review/scripts/pr-review.mjs learn-repo owner/repo --mode merge
+
+# Preview or post review to GitHub (pending draft by default)
+node plugins/ok-pr-review/scripts/pr-review.mjs post owner/repo#123 --dry-run
+node plugins/ok-pr-review/scripts/pr-review.mjs post owner/repo#123 --mode pending
+
+# Submit an existing pending review
+node plugins/ok-pr-review/scripts/pr-review.mjs submit owner/repo#123 987654321 comment
+```
+
+## Configuration (`~/.ok-pr-review/config.json`)
+
+Create `${OK_PR_REVIEW_HOME:-~/.ok-pr-review}/config.json` to customize defaults, timeouts, comment budgets, voice profile path, or preset models:
+
+```json
+{
+  "defaultPreset": "default",
+  "timeoutMs": 600000,
+  "commentBudget": 12,
+  "baseUrl": "https://api.enmaas.devshift.net",
+  "voiceProfilePath": "~/.ok-pr-review/voice-profile.md",
+  "presets": {
+    "hosted": {
+      "synthesis": "inkling-2-small"
+    }
+  }
+}
+```
+
+**Voice profile lookup order (optional, read-only):**
+1. `OK_PR_REVIEW_VOICE_PROFILE` environment variable
+2. `voiceProfilePath` in `config.json`
+3. `${OK_PR_REVIEW_HOME:-~/.ok-pr-review}/voice-profile.md`
+4. `~/.claude/voice/profile.md` (automatic read-only `my-voice` fallback when present)
+
+## Artifact Storage
+
+All review artifacts and cached worktrees are stored under `${OK_PR_REVIEW_HOME:-~/.ok-pr-review}`:
+
+```text
+~/.ok-pr-review/
+├── .github-user
+├── config.json                              # optional
+└── repos/{owner}/{repo}/
+    ├── _git-cache/                          # shared blobless bare repo cache (--filter=blob:none)
+    ├── profile.md                           # reusable domain profile (from learn-repo)
+    ├── {pr}-raw/                            # metadata.json, overview.txt, comments.txt, files.txt, diff.txt, inline-comments.json, commits.json
+    ├── {pr}-check/                          # CHECKOUTS.md + detached worktrees: pr/, base/, main/
+    ├── {pr}-linked-context.md               # linked GitHub issues/PRs & Jira summary
+    ├── {pr}-summary.md                      # pre-flight summary & scope decision
+    ├── {pr}-review-{slug}.md                # per-model ensemble review transcripts
+    ├── {pr}-review.md                       # canonical reconciled standard review
+    ├── {pr}-deep-review.md                  # optional deep design & testing review
+    ├── {pr}-impact.md                       # optional system & operational impact review
+    ├── {pr}-comment-precheck.md             # pre-fact-check draft backup
+    ├── {pr}-comment.md                      # final fact-checked review draft
+    └── {pr}-fact-check.md                   # claim-by-claim verification report
+```
+
+## Plugin Layout
+
+```text
+plugins/ok-pr-review/
+├── .claude-plugin/plugin.json         # Claude Code manifest (v2.0.0)
+├── .codex-plugin/plugin.json          # Codex CLI manifest (v2.0.0)
+├── package.json                       # OpenCode v2 ESM package manifest (zero dependencies)
+├── index.js                           # OpenCode v2 skill registration via ctx.skill.transform
+├── skills/
+│   └── ok-pr-review/SKILL.md          # Unified PR review skill + human posting gate
+├── scripts/
+│   ├── pr-review.mjs                  # Main CLI entrypoint
+│   ├── fetch-summary-data.sh          # Parallel gh summary metadata/files/diff fetcher
+│   ├── fetch-pr-data.sh               # Parallel gh PR artifact fetcher
+│   └── post-comments.sh               # gh api + jq review creator & submitter
+├── lib/
+│   ├── config.mjs                     # 5 built-in presets, model catalog, config.json loader
+│   ├── tools.mjs                      # Realpath-jailed read_file, search_code, list_files
+│   ├── enmaas.mjs                     # Streaming EnMaaS client + multi-turn tool loop
+│   ├── context.mjs                    # PR ref parser, linked context, 3-way git worktrees
+│   ├── prompts.mjs                    # Stage prompts, schemas, and comment-style rules
+│   └── pipeline.mjs                   # Stage runners, ensemble reconciliation, 2-pass fact-check
+└── tests/
+    ├── config.test.mjs
+    ├── tools.test.mjs
+    ├── enmaas.test.mjs
+    ├── context.test.mjs
+    ├── pipeline.test.mjs
+    ├── post-comments.test.mjs
+    └── opencode-plugin.test.mjs
+```
+
+## Testing
+
+```bash
+npm --prefix plugins/ok-pr-review test
+```
 
 ## License
 
-EPL-2.0
+EPL-2.0 — see [LICENSE](../../LICENSE) in the repository root.
