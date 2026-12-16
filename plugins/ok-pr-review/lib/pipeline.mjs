@@ -596,7 +596,7 @@ export async function runDraftStage(ctx) {
 
   let voiceProfileText = ctx.voiceProfileText;
   if (voiceProfileText === undefined) {
-    const vpPath = resolveVoiceProfilePath(ctx.config, paths.dataRoot);
+    const vpPath = resolveVoiceProfilePath(paths.dataRoot);
     voiceProfileText = vpPath ? readOptionalFile(vpPath) : "";
   }
 

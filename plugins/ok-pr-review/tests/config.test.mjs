@@ -1,12 +1,24 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   DEFAULT_BASE_URL,
   DEFAULT_TIMEOUT_MS,
   DEFAULT_COMMENT_BUDGET,
+  PLUGIN_VERSION,
+  CONFIG_TEMPLATE,
+  stripJsoncComments,
+  ensureConfigFile,
   MODEL_CATALOG,
   BUILTIN_PRESETS,
   resolveDataRoot,
@@ -14,6 +26,22 @@ import {
   loadConfig,
   resolvePreset,
 } from "../lib/config.mjs";
+
+function makeDataRoot(prefix = "ok-pr-review-cfg-") {
+  return mkdtempSync(join(tmpdir(), prefix));
+}
+
+function captureStderr() {
+  const chunks = [];
+  return {
+    stderr: {
+      write(chunk) {
+        chunks.push(String(chunk));
+      },
+    },
+    text: () => chunks.join(""),
+  };
+}
 
 test("constants and deep-frozen catalog/presets", () => {
   assert.equal(DEFAULT_BASE_URL, "https://api.enmaas.devshift.net");
@@ -202,23 +230,25 @@ test("BUILTIN_PRESETS matches all 5 criticality-tiered stage mappings and mix al
     mechanical: "gemini-3.8-flash",
   });
 
-  const cfg = loadConfig({
-    dataRoot: "/tmp/nonexistent-ok-pr-review-root",
-    env: {},
-    homeDir: "/tmp/nonexistent-home",
-  });
-  assert.equal(cfg.defaultPreset, "default");
-  assert.equal(resolvePreset(cfg).name, "default");
-  assert.equal(resolvePreset(cfg, "mix").name, "default");
-  assert.deepEqual(resolvePreset(cfg, "mix"), resolvePreset(cfg, "default"));
-  assert.throws(() => resolvePreset(cfg, "nonexistent"), /Unknown preset/);
+  const dir = makeDataRoot("ok-pr-review-builtin-");
+  try {
+    const cfg = loadConfig({ dataRoot: dir, env: {}, homeDir: dir });
+    assert.equal(cfg.defaultPreset, "default");
+    assert.deepEqual(cfg.overrides, []);
+    assert.equal(resolvePreset(cfg).name, "default");
+    assert.equal(resolvePreset(cfg, "mix").name, "default");
+    assert.deepEqual(resolvePreset(cfg, "mix"), resolvePreset(cfg, "default"));
+    assert.throws(() => resolvePreset(cfg, "nonexistent"), /Unknown preset/);
 
-  // Mutating resolved preset or config must not mutate BUILTIN_PRESETS
-  const resolved = resolvePreset(cfg, "default");
-  resolved.reviewers.pop();
-  resolved.deepReview.effort = "low";
-  assert.equal(BUILTIN_PRESETS.default.reviewers.length, 3);
-  assert.equal(BUILTIN_PRESETS.default.deepReview.effort, "medium");
+    // Mutating resolved preset or config must not mutate BUILTIN_PRESETS
+    const resolved = resolvePreset(cfg, "default");
+    resolved.reviewers.pop();
+    resolved.deepReview.effort = "low";
+    assert.equal(BUILTIN_PRESETS.default.reviewers.length, 3);
+    assert.equal(BUILTIN_PRESETS.default.deepReview.effort, "medium");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("resolveDataRoot prefers overrideDir > env.OK_PR_REVIEW_HOME > join(homeDir, '.ok-pr-review')", () => {
@@ -244,13 +274,120 @@ test("resolveDataRoot prefers overrideDir > env.OK_PR_REVIEW_HOME > join(homeDir
   );
 });
 
-test("resolveVoiceProfilePath follows priority chain and skips missing/unreadable paths", () => {
+test("PLUGIN_VERSION matches package.json", () => {
+  const pkg = JSON.parse(
+    readFileSync(new URL("../package.json", import.meta.url), "utf8")
+  );
+  assert.equal(PLUGIN_VERSION, "2.1.0");
+  assert.equal(pkg.version, "2.1.0");
+  assert.equal(pkg.version, PLUGIN_VERSION);
+});
+
+test("CONFIG_TEMPLATE round-trips: as-shipped parses to the stamp only; uncommented line parses with defaultPreset", () => {
+  // As shipped: the only active key is the version stamp; the commented
+  // defaultPreset line (trailing comma inside the comment) must strip away.
+  assert.deepEqual(JSON.parse(stripJsoncComments(CONFIG_TEMPLATE)), {
+    $generatedBy: "ok-pr-review@2.1.0",
+  });
+
+  // Uncommenting the single template line must yield valid JSON, because the
+  // trailing comma lives inside the comment and precedes the active stamp.
+  const uncommented = CONFIG_TEMPLATE.replace(
+    '// "defaultPreset": "default",',
+    '"defaultPreset": "default",'
+  );
+  assert.notEqual(uncommented, CONFIG_TEMPLATE);
+  assert.deepEqual(JSON.parse(stripJsoncComments(uncommented)), {
+    defaultPreset: "default",
+    $generatedBy: "ok-pr-review@2.1.0",
+  });
+});
+
+test("stripJsoncComments is string-aware: URLs, escaped quotes survive; full-line, trailing, and EOF comments strip", () => {
+  const jsonc = [
+    "{",
+    '  "baseUrl": "https://api.enmaas.devshift.net", // trailing comment',
+    "  // full-line comment",
+    '  "note": "contains // slashes and \\"escaped quotes\\""',
+    "}",
+  ].join("\n");
+  assert.deepEqual(JSON.parse(stripJsoncComments(jsonc)), {
+    baseUrl: "https://api.enmaas.devshift.net",
+    note: 'contains // slashes and "escaped quotes"',
+  });
+
+  // An escaped backslash before the closing quote must not swallow the quote.
+  assert.equal(
+    stripJsoncComments(String.raw`{"path": "C:\\dir\\"}`),
+    String.raw`{"path": "C:\\dir\\"}`
+  );
+
+  // Comment at EOF without a trailing newline must not crash or survive.
+  assert.deepEqual(JSON.parse(stripJsoncComments('{"a": 1} // eof comment')), {
+    a: 1,
+  });
+});
+
+test("ensureConfigFile creates the template when missing, never overwrites, and degrades silently", () => {
+  const dir = makeDataRoot("ok-pr-review-ensure-");
+  try {
+    const configPath = join(dir, "config.json");
+
+    // Missing -> created with the template content
+    const created = ensureConfigFile(dir);
+    assert.equal(created.created, true);
+    assert.equal(created.configPath, configPath);
+    assert.equal(created.error, undefined);
+    assert.equal(readFileSync(configPath, "utf8"), CONFIG_TEMPLATE);
+
+    // Pre-existing content stays byte-identical
+    writeFileSync(configPath, '{ "defaultPreset": "hosted" }\n', "utf8");
+    const existing = ensureConfigFile(dir);
+    assert.equal(existing.created, false);
+    assert.equal(existing.configPath, configPath);
+    assert.equal(existing.error, undefined);
+    assert.equal(readFileSync(configPath, "utf8"), '{ "defaultPreset": "hosted" }\n');
+
+    // Custom configPath is honored
+    const customPath = join(dir, "custom-config.json");
+    const custom = ensureConfigFile(dir, { configPath: customPath });
+    assert.equal(custom.created, true);
+    assert.equal(custom.configPath, customPath);
+    assert.equal(readFileSync(customPath, "utf8"), CONFIG_TEMPLATE);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+
+  // Read-only data root -> { created: false, error } without throwing
+  const roDir = makeDataRoot("ok-pr-review-readonly-");
+  try {
+    chmodSync(roDir, 0o500);
+    const result = ensureConfigFile(roDir);
+    assert.equal(result.created, false);
+    assert.equal(result.configPath, join(roDir, "config.json"));
+    assert.ok(
+      typeof result.error === "string" && result.error.length > 0,
+      "Expected a captured error message"
+    );
+    assert.equal(existsSync(join(roDir, "config.json")), false);
+
+    // Read-only parent -> mkdir failure is also captured, never thrown
+    const nested = ensureConfigFile(join(roDir, "nested"));
+    assert.equal(nested.created, false);
+    assert.ok(typeof nested.error === "string" && nested.error.length > 0);
+    assert.equal(existsSync(join(roDir, "nested")), false);
+  } finally {
+    chmodSync(roDir, 0o700);
+    rmSync(roDir, { recursive: true, force: true });
+  }
+});
+
+test("resolveVoiceProfilePath follows priority chain (env > dataRoot > home) and skips missing/unreadable paths", () => {
   const tmp = mkdtempSync(join(tmpdir(), "ok-pr-review-voice-"));
   try {
     const homeDir = join(tmp, "home");
     const dataRoot = join(tmp, "data");
     const envVoice = join(tmp, "env-voice.md");
-    const cfgVoice = join(tmp, "cfg-voice.md");
     const dataVoice = join(dataRoot, "voice-profile.md");
     const claudeVoice = join(homeDir, ".claude", "voice", "profile.md");
 
@@ -258,32 +395,30 @@ test("resolveVoiceProfilePath follows priority chain and skips missing/unreadabl
     mkdirSync(dataRoot, { recursive: true });
 
     // None exist -> null
-    assert.equal(resolveVoiceProfilePath({}, dataRoot, {}, homeDir), null);
+    assert.equal(resolveVoiceProfilePath(dataRoot, {}, homeDir), null);
 
-    // 4th fallback: ~/.claude/voice/profile.md
+    // 3rd fallback: ~/.claude/voice/profile.md
     writeFileSync(claudeVoice, "# claude voice\n");
-    assert.equal(resolveVoiceProfilePath({}, dataRoot, {}, homeDir), claudeVoice);
+    assert.equal(resolveVoiceProfilePath(dataRoot, {}, homeDir), claudeVoice);
 
-    // 3rd fallback overrides 4th: <dataRoot>/voice-profile.md
+    // ~ in the env var expands against the resolved home
+    assert.equal(
+      resolveVoiceProfilePath(
+        dataRoot,
+        { OK_PR_REVIEW_VOICE_PROFILE: "~/.claude/voice/profile.md" },
+        homeDir
+      ),
+      claudeVoice
+    );
+
+    // 2nd fallback overrides 3rd: <dataRoot>/voice-profile.md
     writeFileSync(dataVoice, "# data voice\n");
-    assert.equal(resolveVoiceProfilePath({}, dataRoot, {}, homeDir), dataVoice);
-
-    // 2nd overrides 3rd: config.voiceProfilePath (missing path falls through!)
-    assert.equal(
-      resolveVoiceProfilePath({ voiceProfilePath: cfgVoice }, dataRoot, {}, homeDir),
-      dataVoice
-    );
-    writeFileSync(cfgVoice, "# cfg voice\n");
-    assert.equal(
-      resolveVoiceProfilePath({ voiceProfilePath: cfgVoice }, dataRoot, {}, homeDir),
-      cfgVoice
-    );
+    assert.equal(resolveVoiceProfilePath(dataRoot, {}, homeDir), dataVoice);
 
     // 1st overrides all: env.OK_PR_REVIEW_VOICE_PROFILE
     writeFileSync(envVoice, "# env voice\n");
     assert.equal(
       resolveVoiceProfilePath(
-        { voiceProfilePath: cfgVoice },
         dataRoot,
         { OK_PR_REVIEW_VOICE_PROFILE: envVoice },
         homeDir
@@ -296,12 +431,11 @@ test("resolveVoiceProfilePath follows priority chain and skips missing/unreadabl
     mkdirSync(dirCandidate);
     assert.equal(
       resolveVoiceProfilePath(
-        { voiceProfilePath: cfgVoice },
         dataRoot,
         { OK_PR_REVIEW_VOICE_PROFILE: dirCandidate },
         homeDir
       ),
-      cfgVoice
+      dataVoice
     );
 
     // Unreadable file (when non-root) falls through
@@ -310,12 +444,11 @@ test("resolveVoiceProfilePath follows priority chain and skips missing/unreadabl
       try {
         assert.equal(
           resolveVoiceProfilePath(
-            { voiceProfilePath: cfgVoice },
             dataRoot,
             { OK_PR_REVIEW_VOICE_PROFILE: envVoice },
             homeDir
           ),
-          cfgVoice
+          dataVoice
         );
       } finally {
         chmodSync(envVoice, 0o600);
@@ -326,104 +459,204 @@ test("resolveVoiceProfilePath follows priority chain and skips missing/unreadabl
   }
 });
 
-test("loadConfig merges config.json overrides (catalog name, catalog modelId, full ModelSpec, custom preset, budget, timeout)", () => {
-  const dir = mkdtempSync(join(tmpdir(), "ok-pr-review-cfg-"));
+test("loadConfig honors defaultPreset and keeps strict validation", () => {
+  const dir = makeDataRoot("ok-pr-review-onekey-");
   try {
-    const voicePath = join(dir, "voice-profile.md");
-    writeFileSync(voicePath, "# voice\n");
-
+    // User-set defaultPreset is honored and recorded in overrides
     writeFileSync(
       join(dir, "config.json"),
-      JSON.stringify({
-        defaultPreset: "custom-fast",
-        timeoutMs: 300_000,
-        commentBudget: 8,
-        baseUrl: "https://custom.enmaas.example/v1/",
-        presets: {
-          default: {
-            synthesis: "glm-5.3",
-            mechanical: "rits/deepseek-ai/DeepSeek-V4.1-Flash-1017",
-          },
-          "custom-fast": {
-            reviewers: [
-              "glm-5.3",
-              "claude-opus-5-5",
-              {
-                name: "custom-reviewer",
-                modelId: "rits/custom/model-v1",
-                provider: "custom",
-                protocol: "openai-chat",
-                effort: "high",
-                timeoutMs: 120_000,
-              },
-            ],
-            deepReview: "glm-5.3",
-            impact: "claude-sonnet-5-5",
-            verifyCode: {
-              name: "verifier-x",
-              modelId: "gpt-6.2-sol",
-              provider: "openai",
-              protocol: "openai-responses",
-              effort: "high",
-            },
-            crossChecker: "inkling-2-small",
-            synthesis: "glm-5.3",
-            mechanical: "deepseek-flash",
-          },
-        },
-      })
+      JSON.stringify({ defaultPreset: "hosted" })
     );
-
     const cfg = loadConfig({ dataRoot: dir, env: {}, homeDir: dir });
-    assert.equal(cfg.dataRoot, dir);
-    assert.equal(cfg.baseUrl, "https://custom.enmaas.example");
-    assert.equal(cfg.timeoutMs, 300_000);
-    assert.equal(cfg.commentBudget, 8);
-    assert.equal(cfg.defaultPreset, "custom-fast");
-    assert.equal(cfg.voiceProfilePath, voicePath);
+    assert.equal(cfg.defaultPreset, "hosted");
+    assert.deepEqual(cfg.overrides, ["defaultPreset"]);
+    assert.equal(resolvePreset(cfg).name, "hosted");
 
-    // ENMAAS_BASE_URL overrides config.json baseUrl
-    const envOverrideCfg = loadConfig({
-      dataRoot: dir,
-      env: { ENMAAS_BASE_URL: "https://env.enmaas.example/v1" },
-      homeDir: dir,
-    });
-    assert.equal(envOverrideCfg.baseUrl, "https://env.enmaas.example");
-
-    // Built-in preset partial override preserved untouched roles
-    const defPreset = resolvePreset(cfg, "default");
-    assert.equal(defPreset.reviewers.length, 3);
-    assert.equal(defPreset.synthesis.modelId, "rits/zai-org/glm-5-3");
-    assert.equal(
-      defPreset.mechanical.modelId,
-      "rits/deepseek-ai/DeepSeek-V4.1-Flash-1017"
+    // "mix" alias still resolves to the default preset
+    writeFileSync(
+      join(dir, "config.json"),
+      JSON.stringify({ defaultPreset: "mix" })
     );
-    assert.equal(defPreset.deepReview.modelId, "claude-opus-5-5");
+    const mixCfg = loadConfig({ dataRoot: dir, env: {}, homeDir: dir });
+    assert.equal(mixCfg.defaultPreset, "default");
+    assert.deepEqual(mixCfg.overrides, ["defaultPreset"]);
+    assert.equal(resolvePreset(mixCfg).name, "default");
 
-    // Custom preset resolved by default
-    const custom = resolvePreset(cfg);
-    assert.equal(custom.name, "custom-fast");
-    assert.equal(custom.reviewers.length, 3);
-    assert.equal(custom.reviewers[0].modelId, "rits/zai-org/glm-5-3");
-    assert.equal(custom.reviewers[1].name, "claude-opus-5.5");
-    assert.equal(custom.reviewers[1].modelId, "claude-opus-5-5");
-    assert.deepEqual(custom.reviewers[2], {
-      name: "custom-reviewer",
-      modelId: "rits/custom/model-v1",
-      provider: "custom",
-      protocol: "openai-chat",
-      effort: "high",
-      timeoutMs: 120_000,
-    });
-    assert.equal(custom.impact.name, "claude-sonnet-5.5");
-    assert.equal(custom.verifyCode.name, "verifier-x");
+    // Unknown preset value still throws the descriptive error listing presets
+    writeFileSync(
+      join(dir, "config.json"),
+      JSON.stringify({ defaultPreset: "bogus" })
+    );
+    assert.throws(
+      () => loadConfig({ dataRoot: dir, env: {}, homeDir: dir }),
+      /Unknown defaultPreset "bogus"\. Available presets: default, hosted, anthropic, openai, google/
+    );
+
+    // Non-string defaultPreset still throws
+    writeFileSync(
+      join(dir, "config.json"),
+      JSON.stringify({ defaultPreset: 42 })
+    );
+    assert.throws(
+      () => loadConfig({ dataRoot: dir, env: {}, homeDir: dir }),
+      /"defaultPreset" must be a non-empty string/
+    );
+
+    // Missing config -> built-in defaults, no overrides, template bootstrapped silently
+    const fresh = makeDataRoot("ok-pr-review-bootstrap-");
+    try {
+      const { stderr, text } = captureStderr();
+      const freshCfg = loadConfig({
+        dataRoot: fresh,
+        env: {},
+        homeDir: fresh,
+        stderr,
+      });
+      assert.equal(freshCfg.defaultPreset, "default");
+      assert.deepEqual(freshCfg.overrides, []);
+      assert.equal(
+        readFileSync(join(fresh, "config.json"), "utf8"),
+        CONFIG_TEMPLATE
+      );
+      assert.equal(text(), "");
+    } finally {
+      rmSync(fresh, { recursive: true, force: true });
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test("loadConfig throws descriptive errors on unknown protocol, empty reviewers, unknown model, or invalid JSON", () => {
-  const dir = mkdtempSync(join(tmpdir(), "ok-pr-review-cfg-err-"));
+test("loadConfig ignores removed keys with warning hints and uses built-in defaults", () => {
+  const dir = makeDataRoot("ok-pr-review-legacy-");
+  try {
+    // A 2.0.0-era config full of now-removed keys
+    writeFileSync(
+      join(dir, "config.json"),
+      JSON.stringify({
+        presets: { hosted: { synthesis: "glm-5.3" } },
+        timeoutMs: 1,
+        commentBudget: 3,
+        baseUrl: "https://example.invalid",
+        voiceProfilePath: "/tmp/x.md",
+      })
+    );
+    const { stderr, text } = captureStderr();
+    const cfg = loadConfig({ dataRoot: dir, env: {}, homeDir: dir, stderr });
+    assert.equal(cfg.timeoutMs, DEFAULT_TIMEOUT_MS);
+    assert.equal(cfg.commentBudget, DEFAULT_COMMENT_BUDGET);
+    assert.equal(cfg.baseUrl, DEFAULT_BASE_URL);
+    assert.deepEqual(cfg.overrides, []);
+    assert.deepEqual(cfg.presets, BUILTIN_PRESETS);
+
+    // The config-file voiceProfilePath candidate is gone: with no env var and
+    // no <dataRoot>/voice-profile.md, resolution falls through to the
+    // (missing) home candidate -> null.
+    assert.equal(cfg.voiceProfilePath, null);
+
+    const errText = text();
+    assert.ok(
+      errText.includes(
+        '[ok-pr-review] warning: config.json key "presets" is no longer supported; use --preset <name> per run, or open a PR to change preset contents (ignored)'
+      ),
+      `Expected presets hint in stderr, got: ${errText}`
+    );
+    assert.ok(
+      errText.includes(
+        '[ok-pr-review] warning: config.json key "timeoutMs" is no longer supported; use --timeout-ms (ignored)'
+      ),
+      `Expected timeoutMs hint in stderr, got: ${errText}`
+    );
+    assert.ok(
+      errText.includes(
+        '[ok-pr-review] warning: config.json key "commentBudget" is no longer supported; use --budget (ignored)'
+      ),
+      `Expected commentBudget hint in stderr, got: ${errText}`
+    );
+    assert.ok(
+      errText.includes(
+        '[ok-pr-review] warning: config.json key "baseUrl" is no longer supported; use the ENMAAS_BASE_URL environment variable (ignored)'
+      ),
+      `Expected baseUrl hint in stderr, got: ${errText}`
+    );
+    assert.ok(
+      errText.includes(
+        '[ok-pr-review] warning: config.json key "voiceProfilePath" is no longer supported; use the OK_PR_REVIEW_VOICE_PROFILE environment variable (ignored)'
+      ),
+      `Expected voiceProfilePath hint in stderr, got: ${errText}`
+    );
+
+    // ENMAAS_BASE_URL still wins over the (now ignored) config baseUrl
+    const envCfg = loadConfig({
+      dataRoot: dir,
+      env: { ENMAAS_BASE_URL: "https://mock.enmaas.local" },
+      homeDir: dir,
+      stderr,
+    });
+    assert.equal(envCfg.baseUrl, "https://mock.enmaas.local");
+
+    // OK_PR_REVIEW_VOICE_PROFILE still resolves the voice profile
+    const voicePath = join(dir, "custom-voice.md");
+    writeFileSync(voicePath, "# voice\n");
+    const voiceCfg = loadConfig({
+      dataRoot: dir,
+      env: { OK_PR_REVIEW_VOICE_PROFILE: voicePath },
+      homeDir: dir,
+      stderr,
+    });
+    assert.equal(voiceCfg.voiceProfilePath, voicePath);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("loadConfig warns on unknown keys and stays silent on $-metadata", () => {
+  const dir = makeDataRoot("ok-pr-review-unknown-");
+  try {
+    // Unknown key warns; mismatched $generatedBy stamp notes; neither throws
+    writeFileSync(
+      join(dir, "config.json"),
+      JSON.stringify({ bogus: 1, $generatedBy: "ok-pr-review@2.0.0" })
+    );
+    const { stderr, text } = captureStderr();
+    const cfg = loadConfig({ dataRoot: dir, env: {}, homeDir: dir, stderr });
+    assert.equal(cfg.defaultPreset, "default");
+    assert.deepEqual(cfg.overrides, []);
+
+    const errText = text();
+    assert.ok(
+      errText.includes(
+        '[ok-pr-review] warning: unknown config.json key "bogus" (supported keys: defaultPreset) (ignored)'
+      ),
+      `Expected unknown-key warning in stderr, got: ${errText}`
+    );
+    assert.ok(
+      errText.includes(
+        "[ok-pr-review] note: config.json was generated by ok-pr-review@2.0.0; this is ok-pr-review@2.1.0. Run `node scripts/pr-review.mjs config reset` to regenerate."
+      ),
+      `Expected version-mismatch note in stderr, got: ${errText}`
+    );
+    assert.ok(
+      !errText.includes('"$generatedBy"'),
+      "$-prefixed keys must stay silent"
+    );
+
+    // A stamp matching the current version produces no note
+    writeFileSync(
+      join(dir, "config.json"),
+      JSON.stringify({ $generatedBy: "ok-pr-review@2.1.0", $extra: "meta" })
+    );
+    const { stderr: stderr2, text: text2 } = captureStderr();
+    const cfg2 = loadConfig({ dataRoot: dir, env: {}, homeDir: dir, stderr: stderr2 });
+    assert.equal(text2(), "");
+    assert.deepEqual(cfg2.overrides, []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("loadConfig throws descriptive errors on malformed JSON, non-object JSON, or invalid defaultPreset", () => {
+  const dir = makeDataRoot("ok-pr-review-cfg-err-");
   const cfgPath = join(dir, "config.json");
   try {
     // 1. Invalid JSON
@@ -433,83 +666,65 @@ test("loadConfig throws descriptive errors on unknown protocol, empty reviewers,
       /Invalid JSON/i
     );
 
-    // 2. Empty reviewers array on built-in override
+    // 2. Non-object JSON
+    writeFileSync(cfgPath, JSON.stringify(["not", "an", "object"]));
+    assert.throws(
+      () => loadConfig({ dataRoot: dir, env: {}, homeDir: dir }),
+      /must be a JSON object/
+    );
+
+    // 3. defaultPreset with wrong type
+    writeFileSync(cfgPath, JSON.stringify({ defaultPreset: 42 }));
+    assert.throws(
+      () => loadConfig({ dataRoot: dir, env: {}, homeDir: dir }),
+      /"defaultPreset" must be a non-empty string/
+    );
+
+    // 4. Unknown defaultPreset value
+    writeFileSync(cfgPath, JSON.stringify({ defaultPreset: "nope" }));
+    assert.throws(
+      () => loadConfig({ dataRoot: dir, env: {}, homeDir: dir }),
+      /Unknown defaultPreset "nope"\. Available presets: default, hosted, anthropic, openai, google/
+    );
+
+    // 5. JSONC comments in an otherwise valid config parse fine
     writeFileSync(
       cfgPath,
-      JSON.stringify({
-        presets: {
-          default: { reviewers: [] },
-        },
-      })
+      [
+        "{",
+        "  // pick the default preset",
+        '  "defaultPreset": "google",',
+        '  "$generatedBy": "ok-pr-review@2.1.0"',
+        "}",
+      ].join("\n")
     );
-    assert.throws(
-      () => loadConfig({ dataRoot: dir, env: {}, homeDir: dir }),
-      /reviewers/i
-    );
+    const cfg = loadConfig({ dataRoot: dir, env: {}, homeDir: dir });
+    assert.equal(cfg.defaultPreset, "google");
+    assert.deepEqual(cfg.overrides, ["defaultPreset"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
-    // 3. Empty reviewers array on custom preset
-    writeFileSync(
-      cfgPath,
-      JSON.stringify({
-        presets: {
-          emptyCustom: { reviewers: [] },
-        },
-      })
-    );
-    assert.throws(
-      () => loadConfig({ dataRoot: dir, env: {}, homeDir: dir }),
-      /reviewers/i
-    );
+test("ENMAAS_BASE_URL override and BUILTIN_PRESETS immutability", () => {
+  const dir = makeDataRoot("ok-pr-review-cfg-extra-");
+  try {
+    const envCfg = loadConfig({
+      dataRoot: dir,
+      env: { ENMAAS_BASE_URL: "https://mock.enmaas.local" },
+      homeDir: dir,
+    });
+    assert.equal(envCfg.baseUrl, "https://mock.enmaas.local");
 
-    // 4. Unknown protocol on ModelSpec object
-    writeFileSync(
-      cfgPath,
-      JSON.stringify({
-        presets: {
-          default: {
-            synthesis: {
-              name: "bad-proto",
-              modelId: "some-model",
-              provider: "custom",
-              protocol: "grpc-v2",
-            },
-          },
-        },
-      })
-    );
-    assert.throws(
-      () => loadConfig({ dataRoot: dir, env: {}, homeDir: dir }),
-      /protocol/i
-    );
+    // Mutating returned config or resolved preset must not mutate BUILTIN_PRESETS
+    envCfg.presets.default.reviewers.pop();
+    envCfg.presets.default.deepReview.effort = "low";
+    const resolved = resolvePreset(envCfg, "hosted");
+    resolved.reviewers.pop();
 
-    // 5. Unknown catalog model shorthand
-    writeFileSync(
-      cfgPath,
-      JSON.stringify({
-        presets: {
-          default: {
-            deepReview: "not-in-catalog",
-          },
-        },
-      })
-    );
-    assert.throws(
-      () => loadConfig({ dataRoot: dir, env: {}, homeDir: dir }),
-      /unknown catalog model/i
-    );
-
-    // 6. Invalid commentBudget / timeoutMs
-    writeFileSync(cfgPath, JSON.stringify({ commentBudget: 0 }));
-    assert.throws(
-      () => loadConfig({ dataRoot: dir, env: {}, homeDir: dir }),
-      /commentBudget/i
-    );
-
-    writeFileSync(cfgPath, JSON.stringify({ timeoutMs: -5 }));
-    assert.throws(
-      () => loadConfig({ dataRoot: dir, env: {}, homeDir: dir }),
-      /timeoutMs/i
-    );
+    assert.equal(BUILTIN_PRESETS.default.reviewers.length, 3);
+    assert.equal(BUILTIN_PRESETS.default.deepReview.effort, "medium");
+    assert.equal(BUILTIN_PRESETS.hosted.reviewers.length, 3);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
