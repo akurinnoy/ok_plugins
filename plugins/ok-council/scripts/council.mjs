@@ -269,10 +269,13 @@ async function main() {
     );
   }
 
-  const dataRoot =
-    typeof flags["data-root"] === "string" && flags["data-root"].trim().length > 0
+  const dataRoot = resolveDataRoot(
+    typeof flags["data-root"] === "string" &&
+      flags["data-root"].trim().length > 0
       ? flags["data-root"].trim()
-      : resolveDataRoot(process.env);
+      : undefined,
+    process.env
+  );
 
   if (subcommand === "config") {
     if (configAction !== "reset") {

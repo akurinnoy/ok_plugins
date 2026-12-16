@@ -39,11 +39,44 @@ function captureStderr() {
   };
 }
 
-test("defaults: 600s timeout, ~/.ok-council root, balanced default, exact wire IDs", () => {
+test("resolveDataRoot: overrideDir > OK_COUNCIL_HOME > OK_PLUGINS_HOME > ~/.ok-plugins/ok-council", () => {
+  assert.equal(
+    resolveDataRoot("/override", { OK_COUNCIL_HOME: "/env", OK_PLUGINS_HOME: "/shared" }, "/home/user"),
+    "/override"
+  );
+  assert.equal(
+    resolveDataRoot(undefined, { OK_COUNCIL_HOME: "/env", OK_PLUGINS_HOME: "/shared" }, "/home/user"),
+    "/env"
+  );
+  assert.equal(
+    resolveDataRoot(undefined, { OK_COUNCIL_HOME: "~/council" }, "/home/user"),
+    join("/home/user", "council")
+  );
+  assert.equal(
+    resolveDataRoot(undefined, { OK_PLUGINS_HOME: "/shared/root" }, "/home/user"),
+    join("/shared/root", "ok-council")
+  );
+  assert.equal(
+    resolveDataRoot(undefined, { OK_PLUGINS_HOME: "~/shared" }, "/home/user"),
+    join("/home/user", "shared", "ok-council")
+  );
+  assert.equal(
+    resolveDataRoot(undefined, { OK_PLUGINS_HOME: "~" }, "/home/user"),
+    join("/home/user", "ok-council")
+  );
+  assert.equal(
+    resolveDataRoot(undefined, { OK_PLUGINS_HOME: "   " }, "/home/user"),
+    join("/home/user", ".ok-plugins", "ok-council")
+  );
+  assert.equal(
+    resolveDataRoot(undefined, {}, "/home/user"),
+    join("/home/user", ".ok-plugins", "ok-council")
+  );
+});
+
+test("defaults: 600s timeout, balanced default, exact wire IDs", () => {
   assert.equal(DEFAULT_BASE_URL, "https://api.enmaas.devshift.net");
   assert.equal(DEFAULT_TIMEOUT_MS, 600_000);
-  assert.match(resolveDataRoot({}), /\.ok-council$/);
-  assert.equal(resolveDataRoot({ OK_COUNCIL_HOME: "/tmp/custom" }), "/tmp/custom");
 
   const dir = makeDataRoot();
   try {
