@@ -7,8 +7,6 @@ description: "Multi-harness PR review suite over EnMaaS: summary, ensemble stand
 
 Run deterministic, read-only GitHub PR reviews across **Claude Code**, **Codex CLI**, and **OpenCode v2** via `scripts/pr-review.mjs`. The CLI fetches PR metadata and linked GitHub/Jira context, pins 3-way read-only git worktrees (`pr`, `base`, `main`), runs EnMaaS models with jailed read-only code inspection (`read_file`, `search_code`, `list_files`), drafts voice-styled comments within budget, runs a two-pass adversarial fact-check, and stops before posting to GitHub until the user explicitly approves.
 
-> **Note:** For triaging incoming review comments on your own PRs, use `ok-pr-review-triage` instead.
-
 ## Step 1: Locate `<plugin-root>` & `pr-review.mjs`
 
 Resolve `<plugin-root>` relative to this `SKILL.md` file (`<skill-dir>`):
