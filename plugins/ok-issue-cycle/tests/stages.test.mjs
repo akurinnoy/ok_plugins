@@ -1,0 +1,467 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { loadConfig, resolvePreset } from "../lib/config.mjs";
+import {
+  MAX_REVIEW_DIFF_CHARS,
+  PLAN_FORMAT_CONTRACT,
+  buildPlanPrompt,
+  buildReviewPrompt,
+  buildSpecPrompt,
+  extractTrailingJson,
+  parseVerdict,
+  validatePlan,
+} from "../lib/prompts.mjs";
+import { runPlanStage, runReviewStage, runSpecStage } from "../lib/stages.mjs";
+
+const preset = resolvePreset(
+  loadConfig({ env: { OK_ISSUE_CYCLE_HOME: join(tmpdir(), "ok-issue-cycle-none") }, stderr: () => {} })
+);
+
+const VALID_PLAN = [
+  "# Demo Implementation Plan",
+  "",
+  "## Global Constraints",
+  "- Sign every commit.",
+  "",
+  "### Task 1: Add widget",
+  "",
+  "- [ ] **Step 1: Write the failing test**",
+  "- [ ] **Step 2: Run the test to verify it fails**",
+  "- [ ] **Step 3: Implement the minimal code**",
+  "- [ ] **Step 4: Run the test to verify it passes**",
+  '- [ ] **Step 5: Commit** — `git commit -s -m "feat: widget"`',
+].join("\n");
+
+const APPROVE = {
+  verdict: "approve",
+  findings: [],
+  summary: "Looks good.",
+};
+const CHANGES = {
+  verdict: "changes-requested",
+  findings: [
+    {
+      severity: "important",
+      file: "src/a.js",
+      line: 3,
+      issue: "Missing null check",
+      suggestion: "Guard the input",
+    },
+  ],
+  summary: "One issue.",
+};
+const asFence = (obj) => `Review notes.\n\`\`\`json\n${JSON.stringify(obj)}\n\`\`\``;
+
+function sink() {
+  const chunks = [];
+  return { write: (s) => chunks.push(s), text: () => chunks.join("") };
+}
+
+function makeEnv(fn) {
+  return async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ok-issue-cycle-stages-"));
+    try {
+      writeFileSync(join(dir, "issue.json"), '{"number":7,"title":"Do it"}');
+      writeFileSync(join(dir, "verdict.md"), "# Verdict\nGo with A.");
+      writeFileSync(join(dir, "spec.md"), "# Spec\nBody");
+      await fn(dir);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+}
+
+function scripted(responses) {
+  const calls = [];
+  const queryFn = async (model, prompt, qopts) => {
+    calls.push({ model, prompt, qopts });
+    const next = responses[Math.min(calls.length - 1, responses.length - 1)];
+    if (next instanceof Error) {
+      throw next;
+    }
+    return { text: next };
+  };
+  return { queryFn, calls };
+}
+
+function base(dir, extra = {}) {
+  return {
+    repoPath: dir,
+    preset,
+    baseUrl: "https://example.invalid",
+    apiKey: "k",
+    timeoutMs: 1000,
+    stdout: sink(),
+    stderr: sink(),
+    ...extra,
+  };
+}
+
+test("PLAN_FORMAT_CONTRACT itself satisfies validatePlan", () => {
+  assert.deepEqual(validatePlan(PLAN_FORMAT_CONTRACT), { ok: true });
+  assert.deepEqual(validatePlan(VALID_PLAN), { ok: true });
+});
+
+test("validatePlan names the missing structural element", () => {
+  assert.match(validatePlan("nothing here").reason, /Task N/);
+  assert.match(validatePlan("### Task 1: x\nno steps").reason, /checkbox/);
+  assert.match(validatePlan("### Task 1: x\n- [ ] do it").reason, /failing-test-first/);
+  assert.match(
+    validatePlan("### Task 1: x\n- [ ] write failing test").reason,
+    /git commit -s/
+  );
+});
+
+test("extractTrailingJson handles fenced, bare and absent JSON", () => {
+  assert.deepEqual(extractTrailingJson('text\n```json\n{"a":1}\n```\n'), { a: 1 });
+  assert.deepEqual(extractTrailingJson('{"a":2}'), { a: 2 });
+  assert.equal(extractTrailingJson("plain text"), null);
+  assert.equal(extractTrailingJson('```json\n{"a":1}\n```\ntrailing prose'), null);
+  assert.equal(extractTrailingJson('```json\n{bad\n```'), null);
+});
+
+test("parseVerdict accepts valid shapes and rejects wrong ones", () => {
+  assert.equal(parseVerdict(asFence(APPROVE)).ok, true);
+  assert.deepEqual(parseVerdict(asFence(CHANGES)).verdict, CHANGES);
+  const bad = (patch) => parseVerdict(asFence({ ...APPROVE, ...patch }));
+  assert.equal(bad({ verdict: "approved" }).ok, false);
+  assert.equal(bad({ findings: {} }).ok, false);
+  assert.equal(bad({ summary: undefined }).ok, false);
+  assert.equal(bad({ findings: [{ severity: "major", file: "a", issue: "x" }] }).ok, false);
+  assert.equal(bad({ findings: [{ severity: "minor", file: "a", issue: "x", line: 0 }] }).ok, false);
+  assert.equal(bad({ findings: ["nope"] }).ok, false);
+});
+
+test("prompts embed jail tool descriptions and the verdict schema", () => {
+  const tools = [
+    { name: "read_file", description: "Read a file.", input_schema: { type: "object" } },
+  ];
+  assert.match(buildSpecPrompt({ issue: "I", verdict: "V", tools }), /`read_file`: Read a file\./);
+  assert.match(buildPlanPrompt({ sourceKind: "issue", sourceText: "S", tools }), /no separate design spec/);
+  assert.match(buildPlanPrompt({ sourceKind: "spec", sourceText: "S", tools }), /### Design Specification/);
+  const review = buildReviewPrompt({ diff: "d", task: "T", tools });
+  assert.match(review, /changes-requested/);
+  assert.match(review, /tests-after-implementation/);
+  assert.match(review, /### Task Description\nT/);
+});
+
+test(
+  "runPlanStage happy path writes outFile and echoes content",
+  makeEnv(async (dir) => {
+    const { queryFn, calls } = scripted([VALID_PLAN]);
+    const outFile = join(dir, "out", "plan.md");
+    const opts = base(dir, { specFile: join(dir, "spec.md"), outFile, queryFn });
+    const res = await runPlanStage(opts);
+    assert.equal(res.exitCode, 0);
+    assert.equal(readFileSync(outFile, "utf8").trim(), VALID_PLAN);
+    assert.equal(opts.stdout.text().trim(), VALID_PLAN);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].model, preset.planner);
+    assert.equal(calls[0].qopts.tools.length, 3);
+    assert.equal(typeof calls[0].qopts.executeTool, "function");
+    assert.match(calls[0].prompt, /### Design Specification\n# Spec/);
+  })
+);
+
+test(
+  "runPlanStage with --issue derives sourceKind issue and strips an outer fence",
+  makeEnv(async (dir) => {
+    const { queryFn, calls } = scripted(["```markdown\n" + VALID_PLAN + "\n```"]);
+    const outFile = join(dir, "plan.md");
+    const res = await runPlanStage(base(dir, { issueFile: join(dir, "issue.json"), outFile, queryFn }));
+    assert.equal(res.exitCode, 0);
+    assert.match(calls[0].prompt, /### Issue\n\{"number":7/);
+    assert.equal(readFileSync(outFile, "utf8").trim(), VALID_PLAN);
+  })
+);
+
+test(
+  "runPlanStage retries once with the raw output, then succeeds",
+  makeEnv(async (dir) => {
+    const lacking = "### Task 1: x\nWrite a failing test and git commit -s it.";
+    const { queryFn, calls } = scripted([lacking, VALID_PLAN]);
+    const outFile = join(dir, "plan.md");
+    const res = await runPlanStage(base(dir, { specFile: join(dir, "spec.md"), outFile, queryFn }));
+    assert.equal(res.exitCode, 0);
+    assert.equal(calls.length, 2);
+    assert.match(calls[1].prompt, /did not match the required plan format/);
+    assert.ok(calls[1].prompt.includes(lacking));
+    assert.match(calls[1].prompt, /checkbox/);
+    assert.equal(calls[1].qopts.tools, undefined);
+    assert.equal(readFileSync(outFile, "utf8").trim(), VALID_PLAN);
+  })
+);
+
+test(
+  "runPlanStage exits 3 with raw output after retry is exhausted and writes nothing",
+  makeEnv(async (dir) => {
+    const { queryFn, calls } = scripted(["FIRST-RAW", "SECOND-RAW"]);
+    const outFile = join(dir, "plan.md");
+    const opts = base(dir, { specFile: join(dir, "spec.md"), outFile, queryFn });
+    const res = await runPlanStage(opts);
+    assert.equal(res.exitCode, 3);
+    assert.equal(calls.length, 2);
+    assert.match(res.output, /FIRST-RAW/);
+    assert.match(res.output, /SECOND-RAW/);
+    assert.match(opts.stderr.text(), /SECOND-RAW/);
+    assert.equal(existsSync(outFile), false);
+  })
+);
+
+test(
+  "runPlanStage requires exactly one of --spec / --issue",
+  makeEnv(async (dir) => {
+    const { queryFn, calls } = scripted([VALID_PLAN]);
+    const neither = await runPlanStage(base(dir, { outFile: join(dir, "p.md"), queryFn }));
+    assert.equal(neither.exitCode, 2);
+    const both = await runPlanStage(
+      base(dir, {
+        specFile: join(dir, "spec.md"),
+        issueFile: join(dir, "issue.json"),
+        outFile: join(dir, "p.md"),
+        queryFn,
+      })
+    );
+    assert.equal(both.exitCode, 2);
+    assert.equal(calls.length, 0);
+  })
+);
+
+test(
+  "runPlanStage exits 2 naming an unreadable input file",
+  makeEnv(async (dir) => {
+    const missing = join(dir, "nope.md");
+    const { queryFn, calls } = scripted([VALID_PLAN]);
+    const res = await runPlanStage(base(dir, { specFile: missing, outFile: join(dir, "p.md"), queryFn }));
+    assert.equal(res.exitCode, 2);
+    assert.ok(res.output.includes(missing));
+    assert.equal(calls.length, 0);
+  })
+);
+
+test(
+  "document stages exit 3 without a key when no queryFn is injected, and on transport failure",
+  makeEnv(async (dir) => {
+    const noKey = await runPlanStage(
+      base(dir, { specFile: join(dir, "spec.md"), outFile: join(dir, "p.md"), apiKey: "" })
+    );
+    assert.equal(noKey.exitCode, 3);
+    assert.match(noKey.output, /ENMAAS_API_KEY/);
+
+    const { queryFn } = scripted([new Error("EnMaaS request to x failed: HTTP 502")]);
+    const down = await runPlanStage(
+      base(dir, { specFile: join(dir, "spec.md"), outFile: join(dir, "p.md"), queryFn })
+    );
+    assert.equal(down.exitCode, 3);
+    assert.match(down.output, /HTTP 502/);
+  })
+);
+
+test(
+  "runSpecStage happy path writes outFile and echoes content",
+  makeEnv(async (dir) => {
+    const spec = "# Demo Design\n\n## Goal\nDo the thing.";
+    const { queryFn, calls } = scripted([spec]);
+    const outFile = join(dir, "spec-out.md");
+    const opts = base(dir, {
+      issueFile: join(dir, "issue.json"),
+      verdictFile: join(dir, "verdict.md"),
+      outFile,
+      queryFn,
+    });
+    const res = await runSpecStage(opts);
+    assert.equal(res.exitCode, 0);
+    assert.equal(readFileSync(outFile, "utf8").trim(), spec);
+    assert.equal(opts.stdout.text().trim(), spec);
+    assert.equal(calls[0].model, preset.planner);
+    assert.match(calls[0].prompt, /### Council Verdict\n# Verdict/);
+    assert.match(calls[0].prompt, /"title":"Do it"/);
+  })
+);
+
+test(
+  "runSpecStage exits 2 on a missing verdict file and 3 on a heading-less spec",
+  makeEnv(async (dir) => {
+    const { queryFn } = scripted(["no headings at all"]);
+    const missing = join(dir, "no-verdict.md");
+    const res = await runSpecStage(
+      base(dir, { issueFile: join(dir, "issue.json"), verdictFile: missing, outFile: join(dir, "s.md"), queryFn })
+    );
+    assert.equal(res.exitCode, 2);
+    assert.ok(res.output.includes(missing));
+
+    const bad = await runSpecStage(
+      base(dir, {
+        issueFile: join(dir, "issue.json"),
+        verdictFile: join(dir, "verdict.md"),
+        outFile: join(dir, "s.md"),
+        queryFn,
+      })
+    );
+    assert.equal(bad.exitCode, 3);
+  })
+);
+
+const gitReturning = (diff) => async (cmd, args, o) => {
+  assert.equal(cmd, "git");
+  assert.equal(args[0], "diff");
+  assert.ok(args.includes("main..HEAD"));
+  assert.ok(o.cwd);
+  return { stdout: diff, stderr: "" };
+};
+
+test(
+  "runReviewStage approve exits 0 and prints verdict JSON; changes-requested exits 1",
+  makeEnv(async (dir) => {
+    const approve = scripted([asFence(APPROVE)]);
+    const opts = base(dir, {
+      range: "main..HEAD",
+      task: "Add widget",
+      queryFn: approve.queryFn,
+      execFn: gitReturning("diff --git a/x b/x\n+x"),
+    });
+    const res = await runReviewStage(opts);
+    assert.equal(res.exitCode, 0);
+    assert.deepEqual(JSON.parse(opts.stdout.text()), APPROVE);
+    assert.equal(approve.calls[0].model, preset.reviewer);
+    assert.match(approve.calls[0].prompt, /Add widget/);
+    assert.match(approve.calls[0].prompt, /\+x/);
+
+    const changes = scripted([asFence(CHANGES)]);
+    const opts2 = base(dir, {
+      range: "main..HEAD",
+      queryFn: changes.queryFn,
+      execFn: gitReturning("diff --git a/x b/x\n+x"),
+    });
+    const res2 = await runReviewStage(opts2);
+    assert.equal(res2.exitCode, 1);
+    assert.deepEqual(JSON.parse(opts2.stdout.text()), CHANGES);
+  })
+);
+
+test(
+  "runReviewStage retries a parseable-but-wrong verdict, then exits 3",
+  makeEnv(async (dir) => {
+    const wrong = asFence({ ...APPROVE, verdict: "approved" });
+    const { queryFn, calls } = scripted([wrong, wrong]);
+    const opts = base(dir, {
+      range: "main..HEAD",
+      queryFn,
+      execFn: gitReturning("diff --git a/x b/x\n+x"),
+    });
+    const res = await runReviewStage(opts);
+    assert.equal(res.exitCode, 3);
+    assert.equal(calls.length, 2);
+    assert.ok(calls[1].prompt.includes('"verdict":"approved"'));
+    assert.match(calls[1].prompt, /verdict/);
+    assert.match(res.output, /approved/);
+    assert.equal(opts.stdout.text(), "");
+  })
+);
+
+test(
+  "runReviewStage recovers when the retry yields a valid verdict",
+  makeEnv(async (dir) => {
+    const { queryFn, calls } = scripted([
+      asFence({ ...APPROVE, findings: {} }),
+      asFence(APPROVE),
+    ]);
+    const res = await runReviewStage(
+      base(dir, { range: "main..HEAD", queryFn, execFn: gitReturning("d\n+x") })
+    );
+    assert.equal(res.exitCode, 0);
+    assert.equal(calls.length, 2);
+  })
+);
+
+test(
+  "runReviewStage exits 2 on an empty diff and on a failing git diff",
+  makeEnv(async (dir) => {
+    const { queryFn, calls } = scripted([asFence(APPROVE)]);
+    const empty = await runReviewStage(
+      base(dir, { range: "main..HEAD", queryFn, execFn: async () => "" })
+    );
+    assert.equal(empty.exitCode, 2);
+    assert.match(empty.output, /No changes in range main\.\.HEAD/);
+
+    const broken = await runReviewStage(
+      base(dir, {
+        range: "main..HEAD",
+        queryFn,
+        execFn: async () => {
+          throw Object.assign(new Error("exit 128"), { stderr: "bad revision" });
+        },
+      })
+    );
+    assert.equal(broken.exitCode, 2);
+    assert.match(broken.output, /bad revision/);
+
+    const flag = await runReviewStage(
+      base(dir, { range: "--output=x", queryFn, execFn: async () => "d" })
+    );
+    assert.equal(flag.exitCode, 2);
+    assert.equal(calls.length, 0);
+  })
+);
+
+test(
+  "runReviewStage caps an oversized diff with a truncation notice",
+  makeEnv(async (dir) => {
+    const { queryFn, calls } = scripted([asFence(APPROVE)]);
+    const huge = `diff --git a/x b/x\n${"+".repeat(MAX_REVIEW_DIFF_CHARS + 5000)}TAIL-MARKER`;
+    const res = await runReviewStage(
+      base(dir, { range: "main..HEAD", queryFn, execFn: gitReturning(huge) })
+    );
+    assert.equal(res.exitCode, 0);
+    assert.match(calls[0].prompt, /Diff truncated at 200000 characters/);
+    assert.equal(calls[0].prompt.includes("TAIL-MARKER"), false);
+    assert.ok(calls[0].prompt.length < MAX_REVIEW_DIFF_CHARS + 20_000);
+
+    const small = scripted([asFence(APPROVE)]);
+    await runReviewStage(
+      base(dir, { range: "main..HEAD", queryFn: small.queryFn, execFn: gitReturning("d\n+x") })
+    );
+    assert.equal(/Diff truncated/.test(small.calls[0].prompt), false);
+  })
+);
+
+test(
+  "runReviewStage exits 3 on transport failure and timeout",
+  makeEnv(async (dir) => {
+    for (const message of [
+      "EnMaaS request to m failed: connect ECONNREFUSED",
+      "EnMaaS request to m failed: The operation timed out after 1000ms",
+    ]) {
+      const { queryFn, calls } = scripted([new Error(message)]);
+      const opts = base(dir, {
+        range: "main..HEAD",
+        queryFn,
+        execFn: gitReturning("d\n+x"),
+      });
+      const res = await runReviewStage(opts);
+      assert.equal(res.exitCode, 3);
+      assert.ok(res.output.includes(message));
+      assert.equal(calls.length, 1);
+      assert.equal(opts.stdout.text(), "");
+    }
+  })
+);
+
+test(
+  "runReviewStage exits 2 for an unusable repo path",
+  async () => {
+    const res = await runReviewStage({
+      repoPath: join(tmpdir(), "ok-issue-cycle-does-not-exist"),
+      range: "a..b",
+      preset,
+      queryFn: async () => ({ text: "" }),
+      execFn: async () => "d",
+      stdout: sink(),
+      stderr: sink(),
+    });
+    assert.equal(res.exitCode, 2);
+  }
+);
