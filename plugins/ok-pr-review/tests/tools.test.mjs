@@ -579,3 +579,145 @@ test("unknown tool names and invalid argument types return ERROR strings without
     ws.cleanup();
   }
 });
+
+test("read_file blocks .git paths/symlinks, and rootFilters + rootExcludeGlobs scope roots across all 3 tools", async () => {
+  const ws = createTestWorkspace();
+  try {
+    symlinkSync(".git/config", join(ws.prDir, "git-config-link"));
+    const baseExec = createToolExecutor({ pr: ws.prDir });
+
+    for (const gitPath of [".git/config", ".git/leaked.ts", "git-config-link"]) {
+      const res = await baseExec.execute("read_file", {
+        root: "pr",
+        path: gitPath,
+      });
+      assert.match(
+        res,
+        /^ERROR:.*(?:\.git|escapes root)/i,
+        `Expected .git access denial for ${gitPath}, got: ${res}`
+      );
+    }
+
+    // Create simulated repoDir with PR 42 artifacts + noisy _git-cache, 42-check, and other PR 99
+    const repoDir = join(ws.root, "repo-artifacts");
+    mkdirSync(join(repoDir, "42-raw", "sub"), { recursive: true });
+    mkdirSync(join(repoDir, "42-check", "pr"), { recursive: true });
+    mkdirSync(join(repoDir, "_git-cache", "objects"), { recursive: true });
+    mkdirSync(join(repoDir, "99-raw"), { recursive: true });
+
+    writeFileSync(join(repoDir, "profile.md"), "# Profile\nNEEDLE_TOKEN in profile\n");
+    writeFileSync(join(repoDir, "42-summary.md"), "# Summary\nNEEDLE_TOKEN in 42 summary\n");
+    writeFileSync(join(repoDir, "42-raw", "metadata.json"), '{"title":"NEEDLE_TOKEN in 42 raw"}\n');
+    writeFileSync(join(repoDir, "42-raw", "sub", "notes.txt"), "NEEDLE_TOKEN in 42 raw sub\n");
+    writeFileSync(join(repoDir, "99-summary.md"), "# Other PR\nNEEDLE_TOKEN in 99 summary\n");
+    writeFileSync(join(repoDir, "99-raw", "metadata.json"), '{"title":"NEEDLE_TOKEN in 99 raw"}\n');
+    writeFileSync(join(repoDir, "420-summary.md"), "# Prefix collision PR\nNEEDLE_TOKEN in 420\n");
+
+    // Populate >150 noisy matches inside 42-check and _git-cache so un-excluded rg would hit max-count or drown results
+    const noisyContent = Array.from({ length: 150 }, (_, i) => `NEEDLE_TOKEN_NOISE_${i}`).join("\n") + "\n";
+    writeFileSync(join(repoDir, "42-check", "pr", "big.js"), noisyContent);
+    writeFileSync(join(repoDir, "_git-cache", "packed-refs"), noisyContent);
+
+    // Symlink inside allowed 42-raw pointing to disallowed 99-summary.md
+    symlinkSync("../99-summary.md", join(repoDir, "42-raw", "sneaky-99.md"));
+
+    const artifactsFilter = (relPosixPath, isDir) => {
+      if (relPosixPath === "profile.md") return !isDir;
+      if (relPosixPath === "42-raw") return isDir;
+      if (relPosixPath.startsWith("42-raw/")) return true;
+      if (!isDir && !relPosixPath.includes("/") && /^42-.*\.md$/.test(relPosixPath)) {
+        return true;
+      }
+      return false;
+    };
+
+    for (const [modeLabel, forceNodeSearch] of [
+      ["rg", false],
+      ["node", true],
+    ]) {
+      const scopedExec = createToolExecutor(
+        { artifacts: repoDir },
+        {
+          forceNodeSearch,
+          rootFilters: { artifacts: artifactsFilter },
+          rootExcludeGlobs: { artifacts: ["_git-cache/**", "*-check/**"] },
+        }
+      );
+
+      // Allowed reads
+      assert.match(
+        await scopedExec.execute("read_file", { root: "artifacts", path: "profile.md" }),
+        /L2: NEEDLE_TOKEN in profile/
+      );
+      assert.match(
+        await scopedExec.execute("read_file", { root: "artifacts", path: "42-summary.md" }),
+        /L2: NEEDLE_TOKEN in 42 summary/
+      );
+      assert.match(
+        await scopedExec.execute("read_file", { root: "artifacts", path: "42-raw/metadata.json" }),
+        /NEEDLE_TOKEN in 42 raw/
+      );
+
+      // Disallowed reads (other PRs, checkouts, git-cache, prefix-collision 420, sneaky internal symlink)
+      for (const blockedPath of [
+        "99-summary.md",
+        "99-raw/metadata.json",
+        "420-summary.md",
+        "42-check/pr/big.js",
+        "_git-cache/packed-refs",
+        "42-raw/sneaky-99.md",
+      ]) {
+        const denied = await scopedExec.execute("read_file", {
+          root: "artifacts",
+          path: blockedPath,
+        });
+        assert.match(
+          denied,
+          /^ERROR:/,
+          `Expected ERROR in mode=${modeLabel} for blocked path ${blockedPath}, got: ${denied}`
+        );
+      }
+
+      // list_files on artifacts root lists ONLY allowed files
+      const listed = await scopedExec.execute("list_files", { root: "artifacts" });
+      assert.deepEqual(
+        listed.split("\n"),
+        [
+          "42-raw/metadata.json",
+          "42-raw/sub/notes.txt",
+          "42-summary.md",
+          "profile.md",
+        ],
+        `Unexpected list_files output in mode=${modeLabel}`
+      );
+
+      // list_files targeting disallowed directory returns ERROR
+      for (const blockedDir of ["42-check", "_git-cache", "99-raw"]) {
+        const dirRes = await scopedExec.execute("list_files", {
+          root: "artifacts",
+          directory: blockedDir,
+        });
+        assert.match(dirRes, /^ERROR:/);
+      }
+
+      // search_code finds ONLY allowed files without drowning in 42-check or _git-cache
+      const searchOut = await scopedExec.execute("search_code", {
+        root: "artifacts",
+        pattern: "NEEDLE_TOKEN",
+      });
+      const searchLines = searchOut.split("\n").sort();
+      assert.deepEqual(
+        searchLines,
+        [
+          '42-raw/metadata.json:1:{"title":"NEEDLE_TOKEN in 42 raw"}',
+          "42-raw/sub/notes.txt:1:NEEDLE_TOKEN in 42 raw sub",
+          "42-summary.md:2:NEEDLE_TOKEN in 42 summary",
+          "profile.md:2:NEEDLE_TOKEN in profile",
+        ],
+        `Unexpected search_code output in mode=${modeLabel}`
+      );
+    }
+  } finally {
+    ws.cleanup();
+  }
+});

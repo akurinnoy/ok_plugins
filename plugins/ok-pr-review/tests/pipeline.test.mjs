@@ -8,7 +8,10 @@ import { BUILTIN_PRESETS } from "../lib/config.mjs";
 import {
   COMMENT_STYLE_RULES,
   buildCrossCheckPrompt,
+  buildDeepReviewPrompt,
   buildDraftPrompt,
+  buildImpactPrompt,
+  buildReviewPrompt,
   buildSummaryPrompt,
   buildVerifyClaimPrompt,
   extractTrailingJson,
@@ -1110,6 +1113,281 @@ describe("Fix Round 1 regressions", () => {
       assert.match(humanSection, /42-raw\/comments\.txt:8/);
     } finally {
       fx.cleanup();
+    }
+  });
+});
+
+describe("Final Review Fix Wave regressions", () => {
+  it("scopes pipeline `artifacts` root to profile.md, {pr}-raw/**, and {pr}-*.md only", async () => {
+    const fx = makeFixture();
+    try {
+      mkdirSync(join(fx.repoDir, "_git-cache"), { recursive: true });
+      mkdirSync(join(fx.repoDir, "99-raw"), { recursive: true });
+      writeFileSync(join(fx.repoDir, "profile.md"), "# Profile\nALLOWED_ARTIFACT\n", "utf8");
+      writeFileSync(join(fx.repoDir, "42-summary.md"), "## Summary\nALLOWED_ARTIFACT\n", "utf8");
+      writeFileSync(join(fx.repoDir, "_git-cache", "config"), "LEAKED_CACHE_SECRET\n", "utf8");
+      writeFileSync(join(fx.repoDir, "99-review.md"), "LEAKED_OTHER_PR\n", "utf8");
+      writeFileSync(join(fx.repoDir, "99-raw", "diff.txt"), "LEAKED_OTHER_RAW\n", "utf8");
+      writeFileSync(join(fx.checkouts.roots.pr, "leak.js"), "LEAKED_CHECKOUT_VIA_ARTIFACTS\n", "utf8");
+
+      let listOut = "";
+      let searchOut = "";
+      const blockedReads = [];
+
+      await runReviewStage({
+        pr: fx.pr,
+        preset: BUILTIN_PRESETS.anthropic,
+        dataRoot: fx.root,
+        repoDir: fx.repoDir,
+        rawDir: fx.rawDir,
+        checkouts: fx.checkouts,
+        queryFn: async (modelSpec, _prompt, qOpts) => {
+          const exec = qOpts.toolExecutor;
+          listOut = await exec.execute("list_files", { root: "artifacts" });
+          searchOut = await exec.execute("search_code", {
+            root: "artifacts",
+            pattern: "ALLOWED_ARTIFACT|LEAKED_",
+          });
+          for (const p of ["_git-cache/config", "99-review.md", "99-raw/diff.txt", "42-check/pr/leak.js"]) {
+            blockedReads.push(await exec.execute("read_file", { root: "artifacts", path: p }));
+          }
+          return okReply(
+            modelSpec,
+            '## Clean\n\n```json\n{"verdict":"approve","criticalCount":0,"warningCount":0,"suggestionCount":0}\n```'
+          );
+        },
+      });
+
+      assert.doesNotMatch(listOut, /_git-cache|42-check|99-/);
+      assert.match(listOut, /profile\.md/);
+      assert.match(listOut, /42-raw\/metadata\.json/);
+      assert.match(listOut, /42-summary\.md/);
+
+      assert.doesNotMatch(searchOut, /LEAKED_/);
+      assert.match(searchOut, /ALLOWED_ARTIFACT/);
+
+      for (const r of blockedReads) {
+        assert.match(r, /^ERROR:/);
+      }
+    } finally {
+      fx.cleanup();
+    }
+  });
+
+  it("gates deltaOnly in runFullPipeline on flags.delta && existsSync(rawDir/overview.txt)", async () => {
+    const fx = makeFixture();
+    try {
+      const seenPrFetchCalls = [];
+      const mockExecFn = async (cmd, args) => {
+        if (cmd === "bash" && String(args[0]).endsWith("fetch-pr-data.sh")) {
+          seenPrFetchCalls.push([...args]);
+        }
+        if (cmd === "gh" && args[1] === "user") {
+          return { stdout: "reviewer\n", stderr: "" };
+        }
+        if (cmd === "git" || cmd === "bash") {
+          return { stdout: "", stderr: "" };
+        }
+        throw new Error("no remote git");
+      };
+      const stubQueryFn = async (modelSpec, _prompt, qOpts) => {
+        if (qOpts?.stage === "summary") {
+          return okReply(
+            modelSpec,
+            '## Summary\n\n```json\n{"perspective":"reviewer","scope":{"runDeepReview":false,"runImpact":false,"reason":"small"}}\n```'
+          );
+        }
+        if (qOpts?.stage === "review") {
+          return okReply(
+            modelSpec,
+            '## Review\n\n```json\n{"verdict":"approve","criticalCount":0,"warningCount":0,"suggestionCount":0}\n```'
+          );
+        }
+        if (qOpts?.stage === "draft") {
+          return okReply(modelSpec, '```json\n{"inlineComments":0,"generalComments":0}\n```');
+        }
+        throw new Error(`Unexpected stage: ${qOpts?.stage}`);
+      };
+
+      // 1. overview.txt does NOT exist yet -> must NOT pass --delta-only even when flags.delta=true
+      await runFullPipeline({
+        pr: fx.pr,
+        preset: BUILTIN_PRESETS.anthropic,
+        dataRoot: fx.root,
+        repoDir: fx.repoDir,
+        rawDir: fx.rawDir,
+        skipFetch: false,
+        flags: { delta: true, noFactCheck: true },
+        execFn: mockExecFn,
+        queryFn: stubQueryFn,
+      });
+      assert.equal(seenPrFetchCalls.length, 1);
+      assert.equal(
+        seenPrFetchCalls[0].includes("--delta-only"),
+        false,
+        "Must not pass --delta-only when overview.txt is missing"
+      );
+
+      // 2. overview.txt exists -> passes --delta-only when flags.delta=true
+      writeFileSync(join(fx.rawDir, "overview.txt"), "PR Overview\n", "utf8");
+      await runFullPipeline({
+        pr: fx.pr,
+        preset: BUILTIN_PRESETS.anthropic,
+        dataRoot: fx.root,
+        repoDir: fx.repoDir,
+        rawDir: fx.rawDir,
+        skipFetch: false,
+        flags: { delta: true, noFactCheck: true },
+        execFn: mockExecFn,
+        queryFn: stubQueryFn,
+      });
+      assert.equal(seenPrFetchCalls.length, 2);
+      assert.equal(
+        seenPrFetchCalls[1].includes("--delta-only"),
+        true,
+        "Should pass --delta-only when overview.txt exists and flags.delta=true"
+      );
+    } finally {
+      fx.cleanup();
+    }
+  });
+
+  it("removes stale deep-review/impact artifacts when skipped and updates draft counts after fact-check", async () => {
+    const fx = makeFixture();
+    let draftPromptSeen = "";
+    try {
+      // Seed stale deep-review and impact files from a prior run
+      writeFileSync(join(fx.repoDir, "42-deep-review.md"), "STALE_DEEP_REVIEW_LEAK\n", "utf8");
+      writeFileSync(join(fx.repoDir, "42-impact.md"), "STALE_IMPACT_LEAK\n", "utf8");
+
+      const result = await runFullPipeline({
+        pr: fx.pr,
+        preset: BUILTIN_PRESETS.anthropic,
+        dataRoot: fx.root,
+        repoDir: fx.repoDir,
+        rawDir: fx.rawDir,
+        checkouts: fx.checkouts,
+        skipFetch: true,
+        queryFn: async (modelSpec, prompt, qOpts) => {
+          if (qOpts?.stage === "summary") {
+            return okReply(
+              modelSpec,
+              '## Summary\n\n```json\n{"perspective":"reviewer","scope":{"runDeepReview":false,"runImpact":false,"reason":"focused"}}\n```'
+            );
+          }
+          if (qOpts?.stage === "review") {
+            return okReply(
+              modelSpec,
+              '## Review\n\nTwo warnings.\n\n```json\n{"verdict":"comment","criticalCount":0,"warningCount":2,"suggestionCount":0}\n```'
+            );
+          }
+          if (qOpts?.stage === "draft") {
+            draftPromptSeen = prompt;
+            return okReply(
+              modelSpec,
+              [
+                "## 1. Real issue",
+                "**File:** `pkg/reconciler.go:11`",
+                "",
+                "Cancel context on return.",
+                "",
+                "## 2. Hallucinated issue",
+                "**File:** `pkg/reconciler.go:12`",
+                "",
+                "Non-existent helper panics.",
+                "",
+                "## 3. General note",
+                "**General**",
+                "",
+                "Consider adding unit tests.",
+                "",
+                '```json\n{"inlineComments":2,"generalComments":1}\n```',
+              ].join("\n")
+            );
+          }
+          if (qOpts?.stage === "split-claims") {
+            return okReply(
+              modelSpec,
+              JSON.stringify({
+                claims: [
+                  {
+                    id: "c2-1",
+                    comment: "2. Hallucinated issue",
+                    quote: "Non-existent helper panics.",
+                    kind: "pr-code",
+                  },
+                ],
+              })
+            );
+          }
+          if (qOpts?.stage === "verify-claim" || qOpts?.stage === "cross-check") {
+            return okReply(
+              modelSpec,
+              '{"id":"c2-1","verdict":"UNSUPPORTED","evidence":"not in pr","correction":""}'
+            );
+          }
+          if (qOpts?.stage === "apply-facts") {
+            return okReply(
+              modelSpec,
+              [
+                "## 1. Real issue",
+                "**File:** `pkg/reconciler.go:11`",
+                "",
+                "Cancel context on return.",
+                "",
+                "## 2. General note",
+                "**General**",
+                "",
+                "Consider adding unit tests.",
+                "",
+                "Dropped for budget: Minor style nit",
+                "",
+                '```json\n{"inlineComments":1,"generalComments":1,"corrected":0,"dropped":1}\n```',
+              ].join("\n")
+            );
+          }
+          throw new Error(`Unexpected stage: ${qOpts?.stage}`);
+        },
+      });
+
+      assert.doesNotMatch(draftPromptSeen, /STALE_DEEP_REVIEW_LEAK/);
+      assert.doesNotMatch(draftPromptSeen, /STALE_IMPACT_LEAK/);
+      assert.equal(existsSync(join(fx.repoDir, "42-deep-review.md")), false);
+      assert.equal(existsSync(join(fx.repoDir, "42-impact.md")), false);
+
+      // Post-fact-check counts must reflect the rewritten 42-comment.md (1 inline, 1 general), NOT pre-check 2 inline!
+      assert.equal(result.draft.inlineComments, 1);
+      assert.equal(result.draft.generalComments, 1);
+      assert.equal(result.factCheck.inlineComments, 1);
+      assert.equal(result.factCheck.generalComments, 1);
+    } finally {
+      fx.cleanup();
+    }
+  });
+
+  it("caps diffText at 200,000 chars across review, deep-review, impact, and draft prompts", () => {
+    const pr = { owner: "org", repo: "srv", number: 42 };
+    const oversizedDiff = `${"d".repeat(200_000)}TAIL_BEYOND_CAP_XYZ`;
+    const expectedNotice =
+      "(Diff truncated at 200000 characters — use read_file / search_code on mounted roots to inspect remaining files; in draft, place findings for truncated hunks as **General** comments.)";
+
+    const prompts = [
+      ["review", buildReviewPrompt({ pr, diffText: oversizedDiff })],
+      ["deep-review", buildDeepReviewPrompt({ pr, reviewText: "ok", diffText: oversizedDiff })],
+      ["impact", buildImpactPrompt({ pr, reviewText: "ok", diffText: oversizedDiff })],
+      ["draft", buildDraftPrompt({ pr, reviewText: "ok", diffText: oversizedDiff })],
+    ];
+
+    for (const [stage, built] of prompts) {
+      assert.ok(
+        built.includes(expectedNotice),
+        `Expected 200k truncation notice in ${stage} prompt`
+      );
+      assert.equal(
+        built.includes("TAIL_BEYOND_CAP_XYZ"),
+        false,
+        `Expected ${stage} prompt to strip diff characters past 200,000`
+      );
     }
   });
 });

@@ -350,21 +350,50 @@ async function execCommand(execFn, cmd, args, opts = {}) {
   };
 }
 
-function detectExistingCheckouts(repoDir, prNumber) {
+export function detectExistingCheckouts(pr, repoDir, rawDir) {
+  const prNumber = typeof pr === "object" && pr !== null ? pr.number : pr;
   const checkDir = join(repoDir, `${prNumber}-check`);
+  const checkoutsMdPath = join(checkDir, "CHECKOUTS.md");
   const roots = {
     pr: join(checkDir, "pr"),
     base: join(checkDir, "base"),
     main: join(checkDir, "main"),
   };
   if (
-    existsSync(roots.pr) &&
-    existsSync(roots.base) &&
-    existsSync(roots.main)
+    !existsSync(roots.pr) ||
+    !existsSync(roots.base) ||
+    !existsSync(roots.main) ||
+    !existsSync(checkoutsMdPath)
   ) {
-    return { ok: true, checkDir, roots };
+    return null;
   }
-  return null;
+
+  if (rawDir) {
+    const metadataPath = join(rawDir, "metadata.json");
+    if (existsSync(metadataPath)) {
+      let headRefOid = "";
+      try {
+        const parsed = JSON.parse(readFileSync(metadataPath, "utf8"));
+        headRefOid =
+          typeof parsed?.headRefOid === "string" ? parsed.headRefOid.trim() : "";
+      } catch {
+        headRefOid = "";
+      }
+      if (headRefOid) {
+        let checkoutsMd = "";
+        try {
+          checkoutsMd = readFileSync(checkoutsMdPath, "utf8");
+        } catch {
+          return null;
+        }
+        if (!checkoutsMd.includes(headRefOid)) {
+          return null;
+        }
+      }
+    }
+  }
+
+  return { ok: true, checkDir, roots };
 }
 
 async function prepareStandaloneStage(stageName, workCtx) {
@@ -375,7 +404,7 @@ async function prepareStandaloneStage(stageName, workCtx) {
   if (typeof workCtx.fetchFn === "function") {
     await workCtx.fetchFn(workCtx);
     if (needsCheckouts && !workCtx.checkouts) {
-      workCtx.checkouts = detectExistingCheckouts(repoDir, pr.number);
+      workCtx.checkouts = detectExistingCheckouts(pr, repoDir, rawDir);
     }
     return;
   }
@@ -409,7 +438,10 @@ async function prepareStandaloneStage(stageName, workCtx) {
       workCtx.githubUser ?? (await ensureGithubUser(config.dataRoot, execFn));
     await fetchPrArtifacts(pr, rawDir, {
       execFn,
-      deltaOnly: hasRaw && Boolean(flags.delta),
+      deltaOnly:
+        hasRaw &&
+        existsSync(join(rawDir, "overview.txt")) &&
+        Boolean(flags.delta),
     });
     await buildLinkedContext(pr, rawDir, linkedContextPath, {
       execFn,
@@ -424,7 +456,7 @@ async function prepareStandaloneStage(stageName, workCtx) {
 
   if (needsCheckouts && !workCtx.checkouts) {
     const existing = !flags.delta
-      ? detectExistingCheckouts(repoDir, pr.number)
+      ? detectExistingCheckouts(pr, repoDir, rawDir)
       : null;
     if (existing) {
       workCtx.checkouts = existing;
@@ -669,8 +701,10 @@ export async function runCli(argv, deps = {}) {
       }
       const pr = parsePrRefCli(positionals[0], deps.resolveRepoFn);
       const reviewId = String(positionals[1]).trim();
-      if (!reviewId) {
-        throw new CliUsageError("Review ID must be non-empty");
+      if (!/^\d+$/.test(reviewId)) {
+        throw new CliUsageError(
+          `Invalid review ID "${positionals[1]}": expected a numeric review ID`
+        );
       }
 
       const res = await execCommand(
@@ -827,7 +861,7 @@ export async function runCli(argv, deps = {}) {
         ? async (workCtx) => {
             await deps.fetchFn(workCtx);
             if (!workCtx.checkouts) {
-              workCtx.checkouts = detectExistingCheckouts(repoDir, pr.number);
+              workCtx.checkouts = detectExistingCheckouts(pr, repoDir, rawDir);
             }
           }
         : undefined;
@@ -930,6 +964,12 @@ export async function runCli(argv, deps = {}) {
       const draft = await runDraftStage(baseCtx);
       logFn(`[fact-check] Running fact-check stage for ${pr.canonical}...`);
       const factCheck = await runFactCheckStage(baseCtx);
+      if (typeof factCheck.inlineComments === "number") {
+        draft.inlineComments = factCheck.inlineComments;
+      }
+      if (typeof factCheck.generalComments === "number") {
+        draft.generalComments = factCheck.generalComments;
+      }
       if (flags.json) {
         writeOut(stdout, JSON.stringify({ pr, draft, factCheck }, null, 2));
       } else {

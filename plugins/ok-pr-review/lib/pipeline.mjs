@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import {
@@ -108,7 +108,38 @@ function buildStageToolExecutor(ctx, repoDir) {
     ...(ctx.checkouts?.ok ? ctx.checkouts.roots : {}),
     artifacts: repoDir,
   };
-  return createToolExecutor(rootsMap);
+  const prNum = ctx.pr?.number;
+  const rawPrefix = prNum !== undefined ? `${prNum}-raw` : null;
+  const mdPrefix = prNum !== undefined ? `${prNum}-` : null;
+
+  const artifactsFilter = (relPosixPath, isDir) => {
+    if (relPosixPath === "profile.md") {
+      return !isDir;
+    }
+    if (rawPrefix) {
+      if (relPosixPath === rawPrefix) {
+        return isDir;
+      }
+      if (relPosixPath.startsWith(`${rawPrefix}/`)) {
+        return true;
+      }
+    }
+    if (
+      mdPrefix &&
+      !isDir &&
+      !relPosixPath.includes("/") &&
+      relPosixPath.startsWith(mdPrefix) &&
+      relPosixPath.endsWith(".md")
+    ) {
+      return true;
+    }
+    return false;
+  };
+
+  return createToolExecutor(rootsMap, {
+    rootFilters: prNum !== undefined ? { artifacts: artifactsFilter } : {},
+    rootExcludeGlobs: { artifacts: ["_git-cache/**", "*-check/**"] },
+  });
 }
 
 function extractJsonPayload(text) {
@@ -200,31 +231,92 @@ function ensureReviewCompleteMarker(markdown, pr) {
 }
 
 function countDraftSections(markdown) {
+  if (typeof markdown !== "string" || markdown.trim().length === 0) {
+    return { inlineComments: 0, generalComments: 0 };
+  }
   let inlineComments = 0;
   let generalComments = 0;
   let inFence = false;
-  let pendingSection = false;
+  let inSection = false;
+  let skipSection = false;
+  let filePath = "";
+  let lineNum = 0;
+  let bodyLines = [];
 
-  for (const line of markdown.split(/\r?\n/)) {
-    if (line.trim().startsWith("```")) {
+  const flush = () => {
+    if (!inSection || skipSection) {
+      return;
+    }
+    if (bodyLines.join("\n").trim().length === 0) {
+      return;
+    }
+    if (filePath.length > 0 && lineNum > 0) {
+      inlineComments += 1;
+    } else {
+      generalComments += 1;
+    }
+  };
+
+  for (const rawLine of markdown.split(/\r?\n/)) {
+    if (/^[ \t]*```/.test(rawLine)) {
+      if (inSection && !skipSection) {
+        bodyLines.push(rawLine);
+      }
       inFence = !inFence;
       continue;
     }
     if (inFence) {
+      if (inSection && !skipSection) {
+        bodyLines.push(rawLine);
+      }
       continue;
     }
-    if (/^##\s+\d+\./.test(line)) {
-      pendingSection = true;
+    if (/^[ \t]*(?:\*\*|_)?Dropped for budget(?:\*\*|_)?:/i.test(rawLine)) {
+      flush();
+      inSection = false;
+      break;
+    }
+    if (/^## +/.test(rawLine)) {
+      flush();
+      inSection = true;
+      skipSection = false;
+      filePath = "";
+      lineNum = 0;
+      bodyLines = [];
+
+      const heading = rawLine.replace(/^## +/, "");
+      if (
+        (heading.includes("~~") && /(?:ADDRESSED|DROPPED)/.test(heading)) ||
+        /-[ \t]*(?:ADDRESSED|DROPPED)[ \t]*$/.test(heading) ||
+        /^(?:\*\*|_)?Dropped for budget/i.test(heading)
+      ) {
+        skipSection = true;
+      }
       continue;
     }
-    if (pendingSection && /^\*\*File:\*\*/.test(line.trim())) {
-      inlineComments += 1;
-      pendingSection = false;
-    } else if (pendingSection && /^\*\*General\*\*/.test(line.trim())) {
-      generalComments += 1;
-      pendingSection = false;
+    if (!inSection || skipSection) {
+      continue;
     }
+    if (/^\*\*File:\*\*/.test(rawLine)) {
+      let raw = rawLine.replace(/^\*\*File:\*\*[ \t]*/, "");
+      raw = raw.replace(/`/g, "").trimStart().replace(/[ \t].*$/, "");
+      const m = raw.match(/:(\d+)(?:-(\d+))?$/);
+      if (m) {
+        filePath = raw.slice(0, m.index);
+        lineNum = Number.parseInt(m[2] ?? m[1], 10);
+      }
+      continue;
+    }
+    if (/^[ \t]*\*\*General\*\*[ \t]*$/.test(rawLine)) {
+      continue;
+    }
+    if (/^[ \t]*---+[ \t]*$/.test(rawLine)) {
+      continue;
+    }
+    bodyLines.push(rawLine);
   }
+  flush();
+
   return { inlineComments, generalComments };
 }
 
@@ -633,6 +725,7 @@ export async function runFactCheckStage(ctx) {
 
   if (!splitRes.ok || rawClaims.length === 0) {
     const counts = { claimsTotal: 0, confirmed: 0, corrected: 0, dropped: 0, needHuman: 0 };
+    const finalCounts = countDraftSections(readOptionalFile(paths.commentPath));
     writeFileSync(
       paths.factCheckPath,
       renderFactCheckReport(
@@ -643,7 +736,12 @@ export async function runFactCheckStage(ctx) {
       ),
       "utf8"
     );
-    return { skipped: false, ...counts, reportPath: paths.factCheckPath };
+    return {
+      skipped: false,
+      ...counts,
+      ...finalCounts,
+      reportPath: paths.factCheckPath,
+    };
   }
 
   const toolExecutor = buildStageToolExecutor(ctx, paths.repoDir);
@@ -813,13 +911,19 @@ export async function runFactCheckStage(ctx) {
     dropped,
     needHuman,
   };
+  const finalCounts = countDraftSections(readOptionalFile(paths.commentPath));
   writeFileSync(
     paths.factCheckPath,
     renderFactCheckReport(ctx.pr, verifiedClaims, counts, applyNote),
     "utf8"
   );
 
-  return { skipped: false, ...counts, reportPath: paths.factCheckPath };
+  return {
+    skipped: false,
+    ...counts,
+    ...finalCounts,
+    reportPath: paths.factCheckPath,
+  };
 }
 
 export async function runFullPipeline(ctx) {
@@ -840,7 +944,9 @@ export async function runFullPipeline(ctx) {
       workCtx.githubUser ?? (await ensureGithubUser(paths.dataRoot, ctx.execFn));
     await fetchPrArtifacts(ctx.pr, paths.rawDir, {
       execFn: ctx.execFn,
-      deltaOnly: Boolean(ctx.flags?.delta),
+      deltaOnly:
+        Boolean(ctx.flags?.delta) &&
+        existsSync(join(paths.rawDir, "overview.txt")),
     });
     await buildLinkedContext(ctx.pr, paths.rawDir, paths.linkedContextPath, {
       execFn: ctx.execFn,
@@ -862,6 +968,13 @@ export async function runFullPipeline(ctx) {
   const review = await runReviewStage(workCtx);
   const effectiveScope = applyScopeOverrides(summary.scope, ctx.flags);
 
+  if (!effectiveScope.runDeepReview) {
+    rmSync(paths.deepReviewPath, { force: true });
+  }
+  if (!effectiveScope.runImpact) {
+    rmSync(paths.impactPath, { force: true });
+  }
+
   const [deepReview, impact] = await Promise.all([
     effectiveScope.runDeepReview ? runDeepReviewStage(workCtx) : Promise.resolve(null),
     effectiveScope.runImpact ? runImpactStage(workCtx) : Promise.resolve(null),
@@ -869,6 +982,12 @@ export async function runFullPipeline(ctx) {
 
   const draft = await runDraftStage(workCtx);
   const factCheck = await runFactCheckStage(workCtx);
+  if (typeof factCheck.inlineComments === "number") {
+    draft.inlineComments = factCheck.inlineComments;
+  }
+  if (typeof factCheck.generalComments === "number") {
+    draft.generalComments = factCheck.generalComments;
+  }
 
   return {
     pr: ctx.pr,

@@ -1180,3 +1180,45 @@ test("errors and timeouts return structured { ok: false } without throwing", asy
     }
   );
 });
+
+test("openai-chat: context-length HTTP 400 errors do not trigger wasted <tool_call> text fallback retries", async () => {
+  const fixture = createFixtureTools();
+  try {
+    const contextMessages = [
+      "This model's maximum context length is 131072 tokens. However, your messages and functions resulted in 145000 tokens.",
+      "InvalidRequestError: context_length_exceeded in input_schema / messages",
+      "Request rejected: too many tokens in prompt + tools",
+      "prompt is too long: 210000 tokens > 200000 maximum (including tool definitions)",
+    ];
+
+    for (const errMessage of contextMessages) {
+      await withHttpServer(
+        async (_req, res) => {
+          return writeJson(res, { error: { message: errMessage } }, 400);
+        },
+        async ({ baseUrl, requests }) => {
+          const spec = {
+            name: "glm-5.3",
+            modelId: "rits/zai-org/glm-5-3",
+            provider: "zai",
+            protocol: "openai-chat",
+          };
+          const res = await queryModel(spec, "Huge PR diff", {
+            apiKey: "rits-k",
+            baseUrl,
+            toolExecutor: fixture.toolExecutor,
+          });
+          assert.equal(res.ok, false);
+          assert.equal(
+            requests.length,
+            1,
+            `Expected no fallback retry for context-length error: "${errMessage}", got ${requests.length} requests`
+          );
+          assert.match(res.error, /HTTP 400/);
+        }
+      );
+    }
+  } finally {
+    fixture.cleanup();
+  }
+});

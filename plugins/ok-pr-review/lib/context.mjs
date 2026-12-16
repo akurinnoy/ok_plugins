@@ -320,7 +320,9 @@ export function extractLinkedRefs(texts, selfPr) {
       addIssue(match[1], stripGitSuffix(match[2]), Number.parseInt(match[3], 10));
     }
 
-    const textWithoutUrls = text.replace(/https?:\/\/\S+/gi, " ");
+    const textWithoutUrls = text
+      .replace(/\[[^\]]*\]\(\s*https?:\/\/[^)\s]+\s*\)/gi, " ")
+      .replace(/https?:\/\/\S+/gi, " ");
 
     for (const match of textWithoutUrls.matchAll(bareIssueRe)) {
       if (selfPr?.owner && selfPr?.repo) {
@@ -846,6 +848,24 @@ export async function ensurePinnedCheckouts(pr, repoStorageDir, opts = {}) {
   const checkDir = join(repoStorageDir, `${pr.number}-check`);
   const cacheDir = join(repoStorageDir, "_git-cache");
   const execFn = opts?.execFn;
+  const gitEnv = {
+    ...process.env,
+    GIT_TERMINAL_PROMPT: "0",
+    GCM_INTERACTIVE: "never",
+  };
+  const runGit = (gitArgs) =>
+    runExec(
+      execFn,
+      "git",
+      [
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "core.fsmonitor=false",
+        ...gitArgs,
+      ],
+      { env: gitEnv }
+    );
 
   try {
     mkdirSync(repoStorageDir, { recursive: true });
@@ -881,7 +901,7 @@ export async function ensurePinnedCheckouts(pr, repoStorageDir, opts = {}) {
     if (!existsSync(join(cacheDir, "HEAD"))) {
       rmSync(cacheDir, { recursive: true, force: true });
       try {
-        await runExec(execFn, "git", [
+        await runGit([
           "clone",
           "--bare",
           "--filter=blob:none",
@@ -895,7 +915,7 @@ export async function ensurePinnedCheckouts(pr, repoStorageDir, opts = {}) {
         }
         rmSync(cacheDir, { recursive: true, force: true });
         activeUrl = sshUrl;
-        await runExec(execFn, "git", [
+        await runGit([
           "clone",
           "--bare",
           "--filter=blob:none",
@@ -905,7 +925,7 @@ export async function ensurePinnedCheckouts(pr, repoStorageDir, opts = {}) {
         ]);
       }
     } else if (customRemote) {
-      await runExec(execFn, "git", [
+      await runGit([
         "-C",
         cacheDir,
         "remote",
@@ -917,7 +937,7 @@ export async function ensurePinnedCheckouts(pr, repoStorageDir, opts = {}) {
 
     const shasToFetch = [...new Set([headSha, baseSha, mainSha])];
     try {
-      await runExec(execFn, "git", [
+      await runGit([
         "-C",
         cacheDir,
         "fetch",
@@ -929,7 +949,7 @@ export async function ensurePinnedCheckouts(pr, repoStorageDir, opts = {}) {
       if (customRemote || activeUrl === sshUrl) {
         throw fetchErr;
       }
-      await runExec(execFn, "git", [
+      await runGit([
         "-C",
         cacheDir,
         "remote",
@@ -937,7 +957,7 @@ export async function ensurePinnedCheckouts(pr, repoStorageDir, opts = {}) {
         "origin",
         sshUrl,
       ]);
-      await runExec(execFn, "git", [
+      await runGit([
         "-C",
         cacheDir,
         "fetch",
@@ -947,7 +967,7 @@ export async function ensurePinnedCheckouts(pr, repoStorageDir, opts = {}) {
       ]);
     }
 
-    const { stdout: mergeBaseOut } = await runExec(execFn, "git", [
+    const { stdout: mergeBaseOut } = await runGit([
       "-C",
       cacheDir,
       "merge-base",
@@ -975,7 +995,7 @@ export async function ensurePinnedCheckouts(pr, repoStorageDir, opts = {}) {
 
     for (const [, wtPath] of worktreeTargets) {
       try {
-        await runExec(execFn, "git", [
+        await runGit([
           "-C",
           cacheDir,
           "worktree",
@@ -989,10 +1009,10 @@ export async function ensurePinnedCheckouts(pr, repoStorageDir, opts = {}) {
       rmSync(wtPath, { recursive: true, force: true });
     }
 
-    await runExec(execFn, "git", ["-C", cacheDir, "worktree", "prune"]);
+    await runGit(["-C", cacheDir, "worktree", "prune"]);
 
     for (const [, wtPath, sha] of worktreeTargets) {
-      await runExec(execFn, "git", [
+      await runGit([
         "-C",
         cacheDir,
         "worktree",
@@ -1028,6 +1048,7 @@ export async function ensurePinnedCheckouts(pr, repoStorageDir, opts = {}) {
       roots,
     };
   } catch (err) {
+    rmSync(join(checkDir, "CHECKOUTS.md"), { force: true });
     return {
       ok: false,
       checkDir,

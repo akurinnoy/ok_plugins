@@ -559,6 +559,11 @@ test("ensurePinnedCheckouts creates 3-way worktrees (pr, base at merge-base, mai
   assert.deepEqual(resFail.roots, {});
   assert.equal(typeof resFail.error, "string");
   assert.equal(resFail.error.length > 0, true);
+  assert.equal(
+    existsSync(join(resFail.checkDir, "CHECKOUTS.md")),
+    false,
+    "Failed ensurePinnedCheckouts must remove stale CHECKOUTS.md"
+  );
 });
 
 test("ensurePinnedCheckouts resolves SHAs via gh api and falls back from HTTPS to SSH clone", async (t) => {
@@ -591,7 +596,7 @@ test("ensurePinnedCheckouts resolves SHAs via gh api and falls back from HTTPS t
             stderr: "",
           };
         }
-        if (cmd === "git" && args[0] === "clone") {
+        if (cmd === "git" && args.includes("clone")) {
           if (args.includes("https://github.com/org/svc.git")) {
             throw new Error("HTTPS clone failed: 403");
           }
@@ -925,6 +930,82 @@ test("buildLinkedContext falls back from gh issue view to gh pr view when shorth
     content,
     /Could not open owner\/repo#999 \(GitHub CLI unavailable or access denied — do not assume this issue does not exist\)\./
   );
+});
+
+test("extractLinkedRefs strips Markdown links before bareIssueRe so cross-repo [#10](url) does not also match selfPr#10", () => {
+  const selfPr = { owner: "self-org", repo: "self-repo", number: 42 };
+  const refs = extractLinkedRefs(
+    [
+      "See [#10](https://github.com/other/repo/issues/10) and [#77](https://github.com/other/repo/pull/77) plus local #15.",
+    ],
+    selfPr
+  );
+
+  assert.deepEqual(refs.githubIssues, [
+    { owner: "other", repo: "repo", number: 10 },
+    { owner: "self-org", repo: "self-repo", number: 15 },
+  ]);
+  assert.deepEqual(refs.githubPrs, [
+    { owner: "other", repo: "repo", number: 77 },
+  ]);
+});
+
+test("ensurePinnedCheckouts hardens git invocations with non-interactive env and core.hooksPath=/dev/null + core.fsmonitor=false", async (t) => {
+  const root = makeTempDir(t, "checkouts-git-hardening-");
+  const repoStorageDir = join(root, "repos", "org", "svc");
+  const gitInvocations = [];
+
+  const res = await ensurePinnedCheckouts(
+    { owner: "org", repo: "svc", number: 11 },
+    repoStorageDir,
+    {
+      resolveShasFn: async () => ({
+        headSha: "1111aaaa",
+        baseSha: "2222bbbb",
+        mainSha: "3333cccc",
+        baseRef: "main",
+        defaultBranch: "main",
+      }),
+      execFn: async (cmd, args, opts) => {
+        if (cmd === "git") {
+          gitInvocations.push({ args, env: opts?.env });
+          if (args.includes("clone")) {
+            const targetCache = args[args.length - 1];
+            mkdirSync(targetCache, { recursive: true });
+            writeFileSync(join(targetCache, "HEAD"), "ref: refs/heads/main\n");
+            return { stdout: "", stderr: "" };
+          }
+          if (args.includes("merge-base")) {
+            return { stdout: "22220000\n", stderr: "" };
+          }
+          return { stdout: "", stderr: "" };
+        }
+        throw new Error(`Unexpected command: ${cmd}`);
+      },
+    }
+  );
+
+  assert.equal(res.ok, true);
+  assert.ok(gitInvocations.length >= 4);
+
+  for (const inv of gitInvocations) {
+    assert.equal(inv.env?.GIT_TERMINAL_PROMPT, "0");
+    assert.equal(inv.env?.GCM_INTERACTIVE, "never");
+    const isCloneFetchOrWorktree =
+      inv.args.includes("clone") ||
+      inv.args.includes("fetch") ||
+      inv.args.includes("worktree");
+    if (isCloneFetchOrWorktree) {
+      assert.ok(
+        inv.args.includes("core.hooksPath=/dev/null"),
+        `Expected core.hooksPath=/dev/null in git args: ${inv.args.join(" ")}`
+      );
+      assert.ok(
+        inv.args.includes("core.fsmonitor=false"),
+        `Expected core.fsmonitor=false in git args: ${inv.args.join(" ")}`
+      );
+    }
+  }
 });
 
 

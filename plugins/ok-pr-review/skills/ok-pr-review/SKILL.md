@@ -67,7 +67,7 @@ timeout 900 node "<skill-dir>/../../scripts/pr-review.mjs" run "<pr-ref>" --mix
 *(Use `timeout 600` for single stages like `review`, `deep-review`, `impact`, or `draft`, and `timeout 900` for full `run` pipelines.)*
 
 **Mandatory harness execution rules:**
-- **Shell tool timeout / background mode:** Always set the harness shell tool timeout parameter to **`timeout: 600000`** / **`timeout_ms: 600000`** (10 minutes) — or run in background mode (`run_in_background: true` in Claude Code, `background: true` with `timeout: 600000` in OpenCode v2) and wait for completion without polling — so the harness does not terminate `pr-review.mjs` at its 120s default.
+- **Shell tool timeout / background mode:** Always set the harness shell tool timeout above its 120s default — use **`timeout: 600000`** / **`timeout_ms: 600000`** (10 minutes) for `timeout 600` single stages, or run in background mode (`run_in_background: true` in Claude Code; `background: true` in OpenCode v2 with **`timeout: 900000`** for full `timeout 900` `run` invocations and **`timeout: 600000`** for `timeout 600` single stages) and wait for completion without polling — so the harness does not terminate `pr-review.mjs` prematurely.
 - **Claude Code (`Bash` tool):** Always pass **`dangerouslyDisableSandbox: true`** on every `pr-review.mjs` command that calls `gh`, `git`, or EnMaaS HTTPS endpoints (`run`, `summary`, `review`, `deep-review`, `impact`, `draft`, `learn-repo`, `post`, `submit`), because the sandbox TLS proxy blocks GitHub and EnMaaS certificate verification.
 - **Missing `ENMAAS_API_KEY`:** If `pr-review.mjs` exits non-zero reporting `Missing required environment variable ENMAAS_API_KEY`, stop and ask the user to export `ENMAAS_API_KEY` in their environment.
 

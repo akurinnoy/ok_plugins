@@ -660,4 +660,245 @@ describe("pr-review.mjs CLI (runCli)", () => {
     assert.ok(existsSync(join(dataRoot, "repos", "owner", "repo", "99-linked-context.md")));
     assert.ok(existsSync(join(dataRoot, "repos", "owner", "repo", "99-review.md")));
   });
+
+  it("re-runs ensurePinnedCheckouts on standalone stages when CHECKOUTS.md is missing or headRefOid mismatches", async (t) => {
+    const { runCli } = await import(CLI_MODULE_URL.href);
+    const dataRoot = makeTempDir(t, "ok-pr-review-cli-stale-checkouts-");
+    const { rawDir, checkDir } = seedPrFixture(dataRoot);
+
+    // Case 1: metadata.json has headRefOid "newsha9999", but CHECKOUTS.md has "oldsha1111"
+    writeFileSync(
+      join(rawDir, "metadata.json"),
+      JSON.stringify({
+        title: "Updated PR",
+        body: "",
+        author: { login: "alice" },
+        headRefOid: "newsha9999",
+      }),
+      "utf8"
+    );
+    writeFileSync(
+      join(checkDir, "CHECKOUTS.md"),
+      "# Pinned Checkouts: owner/repo#42\n| `pr` | path | `oldsha1111` | head |\n",
+      "utf8"
+    );
+
+    let gitRefreshTriggered = false;
+    const out1 = createCollector();
+    const err1 = createCollector();
+    const code1 = await runCli(
+      ["review", "owner/repo#42", "--anthropic", "--data-root", dataRoot, "--json"],
+      {
+        env: { ENMAAS_API_KEY: "test-key" },
+        stdout: out1.stream,
+        stderr: err1.stream,
+        execFn: async (cmd, args) => {
+          if (cmd === "gh" && String(args[1]).includes("/pulls/42")) {
+            gitRefreshTriggered = true;
+          }
+          throw new Error("simulated offline failure during refresh");
+        },
+        queryFn: async (modelSpec) => ({
+          ok: true,
+          model: modelSpec.name,
+          content:
+            '## Review\n\n```json\n{"verdict":"approve","criticalCount":0,"warningCount":0,"suggestionCount":0}\n```',
+        }),
+      }
+    );
+    assert.equal(code1, 0);
+    assert.equal(
+      gitRefreshTriggered,
+      true,
+      "Expected standalone review to refresh checkouts when headRefOid mismatches CHECKOUTS.md"
+    );
+    assert.equal(
+      existsSync(join(checkDir, "CHECKOUTS.md")),
+      false,
+      "Failed checkout refresh must remove stale CHECKOUTS.md"
+    );
+
+    // Case 2: CHECKOUTS.md is now missing -> next standalone review ALSO refreshes rather than mounting stale dirs
+    let gitRefreshTriggeredMissingMd = false;
+    await runCli(
+      ["review", "owner/repo#42", "--anthropic", "--data-root", dataRoot, "--json"],
+      {
+        env: { ENMAAS_API_KEY: "test-key" },
+        stdout: createCollector().stream,
+        stderr: createCollector().stream,
+        execFn: async (cmd, args) => {
+          if (cmd === "gh" && String(args[1]).includes("/pulls/42")) {
+            gitRefreshTriggeredMissingMd = true;
+          }
+          throw new Error("simulated offline failure");
+        },
+        queryFn: async (modelSpec) => ({
+          ok: true,
+          model: modelSpec.name,
+          content:
+            '## Review\n\n```json\n{"verdict":"approve","criticalCount":0,"warningCount":0,"suggestionCount":0}\n```',
+        }),
+      }
+    );
+    assert.equal(gitRefreshTriggeredMissingMd, true);
+  });
+
+  it("reports post-fact-check comment counts in standalone `draft`, validates numeric reviewId, strips .position, and ignores trailing Dropped for budget bullets", async (t) => {
+    const { runCli } = await import(CLI_MODULE_URL.href);
+    const dataRoot = makeTempDir(t, "ok-pr-review-cli-post-hardening-");
+    const { repoDir, rawDir, checkDir } = seedPrFixture(dataRoot);
+    writeFileSync(
+      join(rawDir, "metadata.json"),
+      JSON.stringify({ title: "PR", body: "", author: { login: "alice" }, headRefOid: "deadbeef1234" }),
+      "utf8"
+    );
+    writeFileSync(
+      join(checkDir, "CHECKOUTS.md"),
+      "# Pinned Checkouts\n`deadbeef1234`\n",
+      "utf8"
+    );
+    writeFileSync(
+      join(repoDir, "42-review.md"),
+      "# Review\n\nSTANDARD_REVIEW_COMPLETE: owner/repo#42\n",
+      "utf8"
+    );
+
+    // 1. Standalone `draft` updates counts after apply-facts drops 1 inline comment
+    const draftMdOut = createCollector();
+    const draftMdCode = await runCli(
+      ["draft", "owner/repo#42", "--anthropic", "--data-root", dataRoot],
+      {
+        env: { ENMAAS_API_KEY: "test-key" },
+        stdout: draftMdOut.stream,
+        stderr: createCollector().stream,
+        queryFn: async (modelSpec, _prompt, opts) => {
+          if (opts.stage === "draft") {
+            return {
+              ok: true,
+              model: modelSpec.name,
+              content: [
+                "## 1. Keep me",
+                "**File:** `src/app.ts:2`",
+                "",
+                "Valid finding.",
+                "",
+                "## 2. Drop me",
+                "**File:** `src/app.ts:3`",
+                "",
+                "Unsupported finding.",
+                "",
+                '```json\n{"inlineComments":2,"generalComments":0}\n```',
+              ].join("\n"),
+            };
+          }
+          if (opts.stage === "split-claims") {
+            return {
+              ok: true,
+              model: modelSpec.name,
+              content: '{"claims":[{"id":"c2-1","comment":"2. Drop me","quote":"Unsupported finding.","kind":"pr-code"}]}',
+            };
+          }
+          if (opts.stage === "verify-claim" || opts.stage === "cross-check") {
+            return {
+              ok: true,
+              model: modelSpec.name,
+              content: '{"id":"c2-1","verdict":"UNSUPPORTED","evidence":"none","correction":""}',
+            };
+          }
+          if (opts.stage === "apply-facts") {
+            return {
+              ok: true,
+              model: modelSpec.name,
+              content: [
+                "## 1. Keep me",
+                "**File:** `src/app.ts:2`",
+                "",
+                "Valid finding.",
+                "",
+                "**Dropped for budget**:",
+                "- Trailing nit 1",
+                "- Trailing nit 2",
+                "",
+                '```json\n{"inlineComments":1,"generalComments":0,"corrected":0,"dropped":1}\n```',
+              ].join("\n"),
+            };
+          }
+          throw new Error(`Unexpected stage ${opts.stage}`);
+        },
+      }
+    );
+    assert.equal(draftMdCode, 0);
+    assert.match(draftMdOut.output, /- \*\*Comments:\*\* 1 inline, 0 general/);
+
+    // 2. Verify post-comments.sh ignores **Dropped for budget**: and trailing bullet lines without polluting comment 1 body
+    const dryRes = runPostScript(
+      ["create", "owner", "repo", "42", join(repoDir, "42-comment.md"), "--dry-run"],
+      { env: { ...process.env, OK_PR_REVIEW_HEAD_SHA: "deadbeef1234" } }
+    );
+    assert.equal(dryRes.status, 0);
+    const dryPayload = JSON.parse(dryRes.stdout);
+    assert.equal(dryPayload.comments.length, 1);
+    assert.equal(dryPayload.comments[0].body, "Valid finding.");
+    assert.equal(dryPayload.body, "");
+
+    // 3. Verify post-comments.sh strips .position alongside .subject_type on JSON input
+    const jsonPayloadPath = join(dataRoot, "input-with-position.json");
+    writeFileSync(
+      jsonPayloadPath,
+      JSON.stringify({
+        body: "Summary",
+        comments: [
+          {
+            path: "src/app.ts",
+            line: 2,
+            position: 4,
+            subject_type: "LINE",
+            side: "RIGHT",
+            body: "Check null.",
+          },
+        ],
+      }),
+      "utf8"
+    );
+    const jsonDry = runPostScript(
+      ["create", "owner", "repo", "42", jsonPayloadPath, "--dry-run"],
+      { env: { ...process.env, OK_PR_REVIEW_HEAD_SHA: "deadbeef1234" } }
+    );
+    assert.equal(jsonDry.status, 0);
+    const parsedJsonDry = JSON.parse(jsonDry.stdout);
+    assert.equal("position" in parsedJsonDry.comments[0], false);
+    assert.equal("subject_type" in parsedJsonDry.comments[0], false);
+
+    // 4. Verify reviewId validation in pr-review.mjs (exit 2) and post-comments.sh (non-zero) + OWNER/REPO/PR validation
+    for (const badId of ["not-a-number", "123/../../evil", "12abc"]) {
+      const errCol = createCollector();
+      const submitCode = await runCli(
+        ["submit", "owner/repo#42", badId, "comment"],
+        {
+          env: {},
+          stdout: createCollector().stream,
+          stderr: errCol.stream,
+          execFn: async () => {
+            throw new Error("must not invoke post-comments.sh on invalid reviewId");
+          },
+        }
+      );
+      assert.equal(submitCode, 2, `Expected exit 2 for bad reviewId=${badId}`);
+      assert.match(errCol.output, /review ID/i);
+
+      const scriptSubmit = runPostScript(["submit", "owner", "repo", "42", badId, "comment"]);
+      assert.notEqual(scriptSubmit.status, 0);
+      assert.match(scriptSubmit.stderr, /\[ERROR\]/);
+    }
+
+    for (const badArgs of [
+      ["submit", "../evil", "repo", "42", "777", "comment"],
+      ["submit", "owner", "repo/evil", "42", "777", "comment"],
+      ["submit", "owner", "repo", "abc", "777", "comment"],
+    ]) {
+      const badRes = runPostScript(badArgs);
+      assert.notEqual(badRes.status, 0);
+      assert.match(badRes.stderr, /\[ERROR\]/);
+    }
+  });
 });

@@ -16,6 +16,26 @@ Usage:
 EOF
 }
 
+die() {
+  echo "[ERROR] $1" >&2
+  exit "${2:-2}"
+}
+
+validate_repo_pr() {
+  local owner="$1"
+  local repo="$2"
+  local pr="$3"
+  if [[ ! "$owner" =~ ^[A-Za-z0-9_.-]+$ || "$owner" == "." || "$owner" == ".." ]]; then
+    die "Invalid owner '$owner'." 2
+  fi
+  if [[ ! "$repo" =~ ^[A-Za-z0-9_.-]+$ || "$repo" == "." || "$repo" == ".." ]]; then
+    die "Invalid repo '$repo'." 2
+  fi
+  if [[ ! "$pr" =~ ^[1-9][0-9]*$ ]]; then
+    die "Invalid pull request number '$pr': expected positive integer." 2
+  fi
+}
+
 mode_to_event() {
   local mode="$1"
   local allow_pending="$2"
@@ -56,6 +76,7 @@ parse_markdown_to_json() {
       fence = 0
       in_section = 0
       skip = 0
+      skip_rest = 0
       path = ""
       line_num = 0
       side = "RIGHT"
@@ -69,6 +90,9 @@ parse_markdown_to_json() {
     }
     {
       sub(/\r$/, "")
+      if (skip_rest) {
+        next
+      }
     }
     /^[ \t]*```/ {
       if (in_section && !skip) {
@@ -85,7 +109,10 @@ parse_markdown_to_json() {
       }
       next
     }
-    /^[ \t]*(\*\*|_)?Dropped for budget:/ {
+    /^[ \t]*(\*\*|_)?Dropped for budget(\*\*|_)?:/ {
+      flush_section()
+      in_section = 0
+      skip_rest = 1
       next
     }
     /^## +/ {
@@ -187,6 +214,7 @@ case "$SUBCMD" in
     PR="$3"
     COMMENT_FILE="$4"
     shift 4
+    validate_repo_pr "$OWNER" "$REPO" "$PR"
 
     MODE="pending"
     MODE_SET=0
@@ -225,7 +253,7 @@ case "$SUBCMD" in
         {
           commit_id: $commit_id,
           body: (.body // ""),
-          comments: ((.comments // []) | map(del(.subject_type)))
+          comments: ((.comments // []) | map(del(.subject_type, .position)))
         }
         | if $event != "" then . + { event: $event } else . end
       ' "$COMMENT_FILE")"
@@ -252,6 +280,10 @@ case "$SUBCMD" in
     PR="$3"
     REVIEW_ID="$4"
     MODE="$5"
+    validate_repo_pr "$OWNER" "$REPO" "$PR"
+    if [[ ! "$REVIEW_ID" =~ ^[0-9]+$ ]]; then
+      die "Invalid review ID '$REVIEW_ID': expected numeric ID." 2
+    fi
 
     EVENT="$(mode_to_event "$MODE" "0")"
     jq -n --arg event "$EVENT" '{ event: $event }' \

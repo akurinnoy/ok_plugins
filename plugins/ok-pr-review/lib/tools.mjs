@@ -123,7 +123,7 @@ export function buildToolDefinitions(rootNames = []) {
   ];
 }
 
-function resolveJailedPath(realRoot, relPath) {
+function resolveJailedPath(realRoot, relPath, rootFilter = null) {
   if (typeof relPath !== "string" || relPath.includes("\0")) {
     return { ok: false, error: "ERROR: invalid path" };
   }
@@ -147,6 +147,10 @@ function resolveJailedPath(realRoot, relPath) {
     const seg = queue.shift();
     if (!seg || seg === ".") {
       continue;
+    }
+
+    if (seg === ".git") {
+      return { ok: false, error: "ERROR: access to .git is denied" };
     }
 
     if (seg === "..") {
@@ -239,6 +243,54 @@ function resolveJailedPath(realRoot, relPath) {
       currReal = canonical;
     } catch {
       return { ok: false, error: `ERROR: cannot resolve path: ${relPath}` };
+    }
+  }
+
+  const canonicalSegs = relative(realRoot, currReal)
+    .split(sep)
+    .filter((part) => part.length > 0);
+  if (canonicalSegs.includes(".git")) {
+    return { ok: false, error: "ERROR: access to .git is denied" };
+  }
+
+  if (typeof rootFilter === "function") {
+    const lexicalRel = relative(realRoot, lexicalCand).split(sep).join("/");
+    const canonicalRel = canonicalSegs.join("/");
+    if (exists) {
+      let isDir = false;
+      try {
+        isDir = statSync(currReal).isDirectory();
+      } catch {
+        return { ok: false, error: `ERROR: cannot access path: ${relPath}` };
+      }
+      if (canonicalRel !== "" && !rootFilter(canonicalRel, isDir)) {
+        return { ok: false, error: `ERROR: access denied: ${relPath}` };
+      }
+      if (
+        lexicalRel !== "" &&
+        lexicalRel !== canonicalRel &&
+        !rootFilter(lexicalRel, isDir) &&
+        !rootFilter(lexicalRel, false) &&
+        !rootFilter(lexicalRel, true)
+      ) {
+        return { ok: false, error: `ERROR: access denied: ${relPath}` };
+      }
+    } else {
+      if (
+        canonicalRel !== "" &&
+        !rootFilter(canonicalRel, false) &&
+        !rootFilter(canonicalRel, true)
+      ) {
+        return { ok: false, error: `ERROR: access denied: ${relPath}` };
+      }
+      if (
+        lexicalRel !== "" &&
+        lexicalRel !== canonicalRel &&
+        !rootFilter(lexicalRel, false) &&
+        !rootFilter(lexicalRel, true)
+      ) {
+        return { ok: false, error: `ERROR: access denied: ${relPath}` };
+      }
     }
   }
 
@@ -345,7 +397,11 @@ function globToRegexSource(pattern) {
   return out;
 }
 
-function walkJailedFiles(realRoot, startRealDir, { followSymlinks = false } = {}) {
+function walkJailedFiles(
+  realRoot,
+  startRealDir,
+  { followSymlinks = false, rootFilter = null } = {}
+) {
   const results = [];
   const activeDirs = new Set([realRoot]);
   let anc = startRealDir;
@@ -396,6 +452,12 @@ function walkJailedFiles(realRoot, startRealDir, { followSymlinks = false } = {}
       if (!isWithinRoot(realRoot, realEntry)) {
         continue;
       }
+      const canonicalSegs = relative(realRoot, realEntry)
+        .split(sep)
+        .filter((part) => part.length > 0);
+      if (canonicalSegs.includes(".git")) {
+        continue;
+      }
 
       let st;
       try {
@@ -404,7 +466,19 @@ function walkJailedFiles(realRoot, startRealDir, { followSymlinks = false } = {}
         continue;
       }
 
-      if (st.isDirectory()) {
+      const isDir = st.isDirectory();
+      const relPath = relative(realRoot, lexicalPath).split(sep).join("/");
+      if (typeof rootFilter === "function") {
+        const canonicalRel = canonicalSegs.join("/");
+        if (
+          !rootFilter(relPath, isDir) ||
+          (canonicalRel !== relPath && !rootFilter(canonicalRel, isDir))
+        ) {
+          continue;
+        }
+      }
+
+      if (isDir) {
         if (!activeDirs.has(realEntry)) {
           activeDirs.add(realEntry);
           try {
@@ -414,7 +488,6 @@ function walkJailedFiles(realRoot, startRealDir, { followSymlinks = false } = {}
           }
         }
       } else if (st.isFile()) {
-        const relPath = relative(realRoot, lexicalPath).split(sep).join("/");
         results.push({ relPath, realPath: realEntry });
       }
     }
@@ -492,7 +565,7 @@ function formatBoundedMatches(matches, truncatedByCount, maxBytes) {
   return body;
 }
 
-function executeReadFile(realRoot, args, maxReadLines, maxBytes) {
+function executeReadFile(realRoot, args, maxReadLines, maxBytes, rootFilter = null) {
   if (typeof args.path !== "string" || args.path.trim().length === 0) {
     return "ERROR: invalid path: expected a non-empty string";
   }
@@ -525,7 +598,7 @@ function executeReadFile(realRoot, args, maxReadLines, maxBytes) {
     return "ERROR: endLine must be greater than or equal to startLine";
   }
 
-  const resolved = resolveJailedPath(realRoot, args.path);
+  const resolved = resolveJailedPath(realRoot, args.path, rootFilter);
   if (!resolved.ok) {
     return resolved.error;
   }
@@ -623,7 +696,7 @@ function executeReadFile(realRoot, args, maxReadLines, maxBytes) {
   return body;
 }
 
-function runNodeSearch(realRoot, pattern, literal, compiledGlob) {
+function runNodeSearch(realRoot, pattern, literal, compiledGlob, rootFilter = null) {
   let matcher;
   if (literal) {
     matcher = (line) => line.includes(pattern);
@@ -637,7 +710,7 @@ function runNodeSearch(realRoot, pattern, literal, compiledGlob) {
     matcher = (line) => regex.test(line);
   }
 
-  const files = walkJailedFiles(realRoot, realRoot);
+  const files = walkJailedFiles(realRoot, realRoot, { rootFilter });
   const matches = [];
   let hitMaxCount = false;
 
@@ -706,7 +779,13 @@ async function executeSearchCode(realRoot, args, opts) {
   }
 
   if (opts.forceNodeSearch) {
-    return runNodeSearch(realRoot, args.pattern, literal, compiledGlob);
+    return runNodeSearch(
+      realRoot,
+      args.pattern,
+      literal,
+      compiledGlob,
+      opts.rootFilter
+    );
   }
 
   const rgArgs = [
@@ -728,6 +807,21 @@ async function executeSearchCode(realRoot, args, opts) {
     rgArgs.push("--glob", compiledGlob.normalized);
   }
   rgArgs.push("--glob", "!.git", "--glob", "!.git/**");
+  if (Array.isArray(opts.rootExcludeGlobs)) {
+    for (const rawGlob of opts.rootExcludeGlobs) {
+      const cleanGlob = String(rawGlob ?? "").trim().replace(/^!+/, "");
+      if (!cleanGlob) {
+        continue;
+      }
+      if (cleanGlob.endsWith("/**")) {
+        const dirGlob = cleanGlob.slice(0, -3);
+        if (dirGlob) {
+          rgArgs.push("--glob", `!${dirGlob}`);
+        }
+      }
+      rgArgs.push("--glob", `!${cleanGlob}`);
+    }
+  }
   rgArgs.push("--", args.pattern, ".");
 
   let stdout;
@@ -740,7 +834,13 @@ async function executeSearchCode(realRoot, args, opts) {
     stdout = res.stdout;
   } catch (err) {
     if (err?.code === "ENOENT") {
-      return runNodeSearch(realRoot, args.pattern, literal, compiledGlob);
+      return runNodeSearch(
+        realRoot,
+        args.pattern,
+        literal,
+        compiledGlob,
+        opts.rootFilter
+      );
     }
     if (err?.code === 1 && !err?.killed) {
       return "No matches found.";
@@ -769,7 +869,7 @@ async function executeSearchCode(realRoot, args, opts) {
     if (relPath === ".git" || relPath.startsWith(".git/")) {
       continue;
     }
-    const checked = resolveJailedPath(realRoot, relPath);
+    const checked = resolveJailedPath(realRoot, relPath, opts.rootFilter);
     if (!checked.ok || !checked.exists) {
       continue;
     }
@@ -783,7 +883,7 @@ async function executeSearchCode(realRoot, args, opts) {
   return formatBoundedMatches(matches, hitMaxCount, DEFAULT_MAX_SEARCH_BYTES);
 }
 
-function executeListFiles(realRoot, args) {
+function executeListFiles(realRoot, args, rootFilter = null) {
   let relDir = ".";
   if (args.directory !== undefined && args.directory !== null) {
     if (typeof args.directory !== "string") {
@@ -805,7 +905,7 @@ function executeListFiles(realRoot, args) {
     }
   }
 
-  const resolvedDir = resolveJailedPath(realRoot, relDir);
+  const resolvedDir = resolveJailedPath(realRoot, relDir, rootFilter);
   if (!resolvedDir.ok) {
     return resolvedDir.error;
   }
@@ -825,6 +925,7 @@ function executeListFiles(realRoot, args) {
 
   const walked = walkJailedFiles(realRoot, resolvedDir.realPath, {
     followSymlinks: true,
+    rootFilter,
   });
   const filtered = [];
   for (const entry of walked) {
@@ -892,6 +993,32 @@ export function createToolExecutor(rootsMap, opts = {}) {
   const rgBin =
     typeof opts?.rgBin === "string" && opts.rgBin.length > 0 ? opts.rgBin : "rg";
 
+  const rootFilters = Object.create(null);
+  if (opts?.rootFilters !== undefined) {
+    if (!isPlainObject(opts.rootFilters)) {
+      throw new Error("rootFilters must be an object mapping root names to functions");
+    }
+    for (const [name, fn] of Object.entries(opts.rootFilters)) {
+      if (typeof fn !== "function") {
+        throw new Error(`rootFilters["${name}"] must be a function`);
+      }
+      rootFilters[name] = fn;
+    }
+  }
+
+  const rootExcludeGlobs = Object.create(null);
+  if (opts?.rootExcludeGlobs !== undefined) {
+    if (!isPlainObject(opts.rootExcludeGlobs)) {
+      throw new Error("rootExcludeGlobs must be an object mapping root names to glob arrays");
+    }
+    for (const [name, globs] of Object.entries(opts.rootExcludeGlobs)) {
+      if (!Array.isArray(globs)) {
+        throw new Error(`rootExcludeGlobs["${name}"] must be an array of glob strings`);
+      }
+      rootExcludeGlobs[name] = globs.map((g) => String(g));
+    }
+  }
+
   const definitions = buildToolDefinitions(rootNames);
 
   async function execute(name, rawArgs) {
@@ -917,17 +1044,31 @@ export function createToolExecutor(rootsMap, opts = {}) {
       }
 
       const realRoot = realRoots[rawArgs.root];
+      const rootFilter = Object.hasOwn(rootFilters, rawArgs.root)
+        ? rootFilters[rawArgs.root]
+        : null;
+      const excludeGlobs = Object.hasOwn(rootExcludeGlobs, rawArgs.root)
+        ? rootExcludeGlobs[rawArgs.root]
+        : [];
 
       if (name === "read_file") {
-        return executeReadFile(realRoot, rawArgs, maxReadLines, maxBytes);
+        return executeReadFile(
+          realRoot,
+          rawArgs,
+          maxReadLines,
+          maxBytes,
+          rootFilter
+        );
       }
       if (name === "search_code") {
         return await executeSearchCode(realRoot, rawArgs, {
           forceNodeSearch,
           rgBin,
+          rootFilter,
+          rootExcludeGlobs: excludeGlobs,
         });
       }
-      return executeListFiles(realRoot, rawArgs);
+      return executeListFiles(realRoot, rawArgs, rootFilter);
     } catch (err) {
       return `ERROR: ${err?.message ?? String(err)}`;
     }

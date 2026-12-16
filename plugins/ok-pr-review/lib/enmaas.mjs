@@ -81,6 +81,13 @@ function formatCaughtError(err, timeoutMs) {
 
 function isToolsRejection400(errBodyText) {
   const text = typeof errBodyText === "string" ? errBodyText : "";
+  if (
+    /maximum context length|context_length_exceeded|too many tokens|prompt is too long/i.test(
+      text
+    )
+  ) {
+    return false;
+  }
   return /\b(?:tools?|tool_calls?|tool_choice|functions?|function_call|json_schema|input_schema|schema)\b/i.test(
     text
   );

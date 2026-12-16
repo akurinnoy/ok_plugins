@@ -2,6 +2,19 @@ import { DEFAULT_COMMENT_BUDGET } from "./config.mjs";
 
 const SUMMARY_DIFF_LIMIT = 30_000;
 const DIFF_TRUNCATION_NOTICE = "(Diff truncated - too large for full analysis)";
+export const MAX_STAGE_DIFF_CHARS = 200_000;
+const STAGE_DIFF_TRUNCATION_NOTICE =
+  "(Diff truncated at 200000 characters — use read_file / search_code on mounted roots to inspect remaining files; in draft, place findings for truncated hunks as **General** comments.)";
+
+function truncateStageDiff(diffText) {
+  if (typeof diffText !== "string") {
+    return "";
+  }
+  if (diffText.length > MAX_STAGE_DIFF_CHARS) {
+    return `${diffText.slice(0, MAX_STAGE_DIFF_CHARS)}\n\n${STAGE_DIFF_TRUNCATION_NOTICE}`;
+  }
+  return diffText;
+}
 
 export const COMMENT_STYLE_RULES = [
   "Comment Style Rules (hard constraints):",
@@ -202,7 +215,7 @@ export function buildReviewPrompt({
     `### Commits\n${commitsText || "[]"}`,
     `### Existing Inline Comments\n${inlineCommentsText || "[]"}`,
     `### Changed Files\n${filesText || "(none)"}`,
-    `### Unified Diff\n${diffText || "(empty diff)"}`,
+    `### Unified Diff\n${truncateStageDiff(diffText) || "(empty diff)"}`,
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -259,7 +272,7 @@ export function buildDeepReviewPrompt({
     `### Standard Review (do not repeat)\n${reviewText}`,
     `### Linked Context\n${linkedContextText || "(none)"}`,
     `### Changed Files\n${filesText || "(none)"}`,
-    `### Unified Diff\n${diffText || "(empty diff)"}`,
+    `### Unified Diff\n${truncateStageDiff(diffText) || "(empty diff)"}`,
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -290,7 +303,7 @@ export function buildImpactPrompt({
     `### Standard Review (do not repeat)\n${reviewText}`,
     `### Linked Context\n${linkedContextText || "(none)"}`,
     `### Changed Files\n${filesText || "(none)"}`,
-    `### Unified Diff\n${diffText || "(empty diff)"}`,
+    `### Unified Diff\n${truncateStageDiff(diffText) || "(empty diff)"}`,
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -340,7 +353,7 @@ export function buildDraftPrompt({
     impactText ? `### System Impact Review\n${impactText}` : "",
     linkedContextText ? `### Linked Context\n${linkedContextText}` : "",
     `### Existing Inline Comments\n${inlineCommentsText || "[]"}`,
-    `### Unified Diff\n${diffText || "(empty diff)"}`,
+    `### Unified Diff\n${truncateStageDiff(diffText) || "(empty diff)"}`,
   ]
     .filter(Boolean)
     .join("\n\n");

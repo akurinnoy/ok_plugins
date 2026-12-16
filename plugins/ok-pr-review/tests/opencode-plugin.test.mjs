@@ -214,6 +214,7 @@ test("plugin.setup registers ok-pr-review with required presets, subcommands, ti
     "learn-repo",
     "presets",
     "600000",
+    "900000",
     "dangerouslyDisableSandbox",
     "{pr}-comment.md",
     "{pr}-fact-check.md",
