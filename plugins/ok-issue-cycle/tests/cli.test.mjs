@@ -33,11 +33,12 @@ function withDir(fn) {
 }
 
 function deps(dataRoot, extra = {}) {
+  const { env = {}, ...otherDeps } = extra;
   return {
-    env: { OK_ISSUE_CYCLE_HOME: dataRoot },
+    env: { ...env, OK_ISSUE_CYCLE_HOME: dataRoot },
     stdout: sink(),
     stderr: sink(),
-    ...extra,
+    ...otherDeps,
   };
 }
 
@@ -224,9 +225,10 @@ test(
 test(
   "stage without queryFn and without ENMAAS_API_KEY exits 3 with guidance",
   withDir(async (dir) => {
+    const dataRoot = join(dir, "data");
     const issueFile = join(dir, "issue.md");
     writeFileSync(issueFile, "# Issue\nMake a widget.");
-    const io = deps(join(dir, "data"), { env: {} });
+    const io = deps(dataRoot);
 
     const code = await runCli(
       ["plan", "--repo", dir, "--issue", issueFile, "--out", join(dir, "plan.md")],
@@ -235,6 +237,7 @@ test(
     assert.equal(code, 3);
     assert.match(io.stderr.text(), /ENMAAS_API_KEY/);
     assert.match(io.stderr.text(), /Export ENMAAS_API_KEY/);
+    assert.ok(existsSync(join(dataRoot, "config.json")));
   })
 );
 
