@@ -898,26 +898,17 @@ function renderBenchmarkMarkdown(entries, leaderboard, presetName) {
   );
 
   if (winner) {
-    const configSnippet = JSON.stringify(
-      {
-        presets: {
-          [presetName]: {
-            chairman: winner,
-          },
-        },
-      },
-      null,
-      2
-    );
     lines.push(
       "",
-      "## Pin Winner in `~/.ok-council/config.json`",
+      "## Use the Winner",
       "",
-      "To use the top-ranked model as your default Chairman for this preset, merge the following into `${OK_COUNCIL_HOME:-~/.ok-council}/config.json`:",
+      "To use the top-ranked model as Chairman for this preset, pass it per run:",
       "",
-      "```json",
-      configSnippet,
-      "```"
+      "```bash",
+      `node scripts/council.mjs run --preset ${presetName} --chairman ${winner} --query "<your question>"`,
+      "```",
+      "",
+      "To make the pin permanent, open a plugin PR to change the preset's default chairman."
     );
   }
 

@@ -157,7 +157,7 @@ After `run` or `draft`, the skill presents the verdict, finding counts, fact-che
 ### Direct CLI Commands
 
 ```bash
-# Inspect built-in & custom presets offline
+# Inspect built-in presets offline
 node plugins/ok-pr-review/scripts/pr-review.mjs presets
 
 # Full interactive review pipeline (fetches, reviews, drafts, fact-checks; never posts)

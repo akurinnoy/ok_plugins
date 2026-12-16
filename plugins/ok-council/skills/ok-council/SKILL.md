@@ -33,7 +33,7 @@ Choose `--preset <name>` based on user flags or decision stakes:
 | `--hosted`, "hosted only", or open-weights only | `hosted` | `inkling-2-small`, `muse-spark-open`, `glm-5.3` |
 | `--frontier`, "frontier", or high-stakes / irreversible architecture decisions | `frontier` | `claude-opus-5.5`, `gpt-6.2-astra`, `gemini-4-carbon`, `muse-spark-open` |
 
-If the user references a custom preset or asks which presets/models are configured, inspect them offline with:
+Only the built-in presets above exist — there are no user-defined presets. If the user names an unknown preset, `council.mjs run` exits with a descriptive `Unknown preset "<name>". Available presets: ...` error. To see which presets/models are configured, inspect them offline with:
 
 ```bash
 timeout 30 node "<plugin-root>/scripts/council.mjs" presets

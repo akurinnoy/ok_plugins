@@ -29,7 +29,7 @@ const USAGE_TEXT = [
   "  config reset        Back up config.json and regenerate the commented template (offline)",
   "",
   "Options for `run`:",
-  "  --preset <name>         Preset name (hosted | balanced | frontier | custom)",
+  "  --preset <name>         Preset name (hosted | balanced | frontier)",
   "  --chairman <name|rotate> Pin Chairman model name/id or rotate (default: preset config)",
   "  --query <text>          Question / prompt text",
   "  --query-file <path>     Read question / prompt text from file (or pipe via stdin)",

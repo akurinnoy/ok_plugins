@@ -567,8 +567,27 @@ test("benchmarkChairman: parallel candidate synthesis, Verdict A..N anonymizatio
     assert.match(multiRes.markdown, /muse-spark-open/);
     assert.match(multiRes.markdown, /inkling-2-small/);
     assert.match(multiRes.markdown, /glm-5\.3/);
-    assert.match(multiRes.markdown, /config\.json/);
-    assert.match(multiRes.markdown, /"chairman":\s*"muse-spark-open"/);
+    // Winner guidance must point at the per-run --chairman flag, not the removed `presets` config key
+    assert.match(multiRes.markdown, /--chairman/);
+    assert.match(
+      multiRes.markdown,
+      /--preset hosted --chairman muse-spark-open/,
+      "Winner section must show the per-run --chairman pin command"
+    );
+    assert.doesNotMatch(
+      multiRes.markdown,
+      /Pin Winner in/,
+      "Removed 'Pin Winner in config.json' section must not reappear"
+    );
+    assert.doesNotMatch(
+      multiRes.markdown,
+      /config\.json/,
+      "Benchmark output must not direct users at config.json"
+    );
+    assert.ok(
+      !multiRes.markdown.includes('"presets"'),
+      'Benchmark output must not recommend writing the removed "presets" key'
+    );
 
     // muse-spark-open must appear ahead of inkling-2-small and glm-5.3 in the Markdown table
     const museIdx = multiRes.markdown.indexOf("muse-spark-open");
@@ -757,6 +776,11 @@ test("council.mjs CLI: presets, offline stats, missing ENMAAS_API_KEY exit code 
       });
       assert.equal(helpRun.status, 0);
       assert.match(helpRun.stdout, /benchmark-chairman/);
+      assert.doesNotMatch(
+        helpRun.stdout,
+        /\bcustom\b/,
+        "Usage text must not advertise user-defined presets removed in v2.1.0"
+      );
 
       const stdinRun = await new Promise((resolvePromise, rejectPromise) => {
         const child = spawn(
@@ -1346,8 +1370,16 @@ test("benchmarkChairman: scopes multi-preset logs to latest preset, supports --r
     );
     assert.equal(scopedRes.winner, "gpt-6-luna");
     assert.doesNotMatch(scopedRes.markdown, /muse-spark-open/);
-    assert.match(scopedRes.markdown, /"balanced"/);
-    assert.match(scopedRes.markdown, /"chairman":\s*"gpt-6-luna"/);
+    assert.match(scopedRes.markdown, /`balanced`/);
+    assert.match(
+      scopedRes.markdown,
+      /--preset balanced --chairman gpt-6-luna/,
+      "Winner section must show the per-run --chairman pin command"
+    );
+    assert.ok(
+      !scopedRes.markdown.includes('"presets"'),
+      'Benchmark output must not recommend writing the removed "presets" key'
+    );
 
     // 3. `--run <hosted_run_id> --preset balanced`:
     //    Finds `council-3001-hosted` across all runs and benchmarks the `balanced` preset models on it!

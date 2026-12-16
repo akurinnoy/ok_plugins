@@ -90,6 +90,11 @@ test("index.js exports OpenCode v2 plugin { id: 'ok-council', setup } and regist
   assert.match(councilSkill.content, /balanced/);
   assert.match(councilSkill.content, /hosted/);
   assert.match(councilSkill.content, /frontier/);
+  assert.doesNotMatch(
+    councilSkill.content,
+    /custom preset/,
+    "council skill must not advertise user-defined presets removed in v2.1.0"
+  );
 
   const bashBlocks = [...councilSkill.content.matchAll(/```bash\r?\n([\s\S]*?)```/g)].map(
     (m) => m[1]
@@ -108,7 +113,16 @@ test("index.js exports OpenCode v2 plugin { id: 'ok-council', setup } and regist
   assert.match(statsSkill.content, /scripts\/council\.mjs/);
   assert.match(statsSkill.content, /stats/);
   assert.match(statsSkill.content, /benchmark-chairman/);
-  assert.match(statsSkill.content, /config\.json/);
+  assert.match(
+    statsSkill.content,
+    /--chairman/,
+    "stats skill must point at the per-run --chairman flag"
+  );
+  assert.doesNotMatch(
+    statsSkill.content,
+    /"presets"/,
+    'stats skill must not instruct writing the removed "presets" config key'
+  );
 });
 
 test("plugin.setup fails gracefully when ctx lacks skill.transform or draft.add / transform throws", async () => {
