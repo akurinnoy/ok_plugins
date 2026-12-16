@@ -1,6 +1,6 @@
 ---
 name: ok-council-stats
-description: "Inspect cross-model AI Council performance statistics (z-normalized accuracy/insight, win share, latency, failure rates) and run blind Phase-3 Chairman benchmarks across historical runs. Trigger on '/ok-council-stats', 'council stats', 'benchmark chairman', 'which council model is best', or requests to evaluate and pin a Chairman in config.json."
+description: "Inspect cross-model AI Council performance statistics (z-normalized accuracy/insight, win share, latency, failure rates) and run blind Phase-3 Chairman benchmarks across historical runs. Trigger on '/ok-council-stats', 'council stats', 'benchmark chairman', 'which council model is best', or requests to evaluate and pin a Chairman."
 ---
 
 # `ok-council-stats` — Council Metrics & Blind Chairman Benchmark
@@ -23,7 +23,7 @@ Runs completely offline (no `ENMAAS_API_KEY` required) against `${OK_COUNCIL_HOM
 timeout 60 node "<plugin-root>/scripts/council.mjs" stats
 ```
 
-Filter to a specific preset (`hosted`, `balanced`, `frontier`, or a custom preset):
+Filter to runs of a preset name recorded in past runs (`hosted`, `balanced`, `frontier`, or any other name found in the historical logs):
 
 ```bash
 timeout 60 node "<plugin-root>/scripts/council.mjs" stats --preset balanced
@@ -58,21 +58,15 @@ timeout 1200 node "<plugin-root>/scripts/council.mjs" benchmark-chairman --run <
 
 Results are appended to `${OK_COUNCIL_HOME:-$HOME/.ok-council}/logs/chairman-benchmarks.jsonl` and rendered as a ranked leaderboard on `stdout`.
 
-## 3. Pinning the Winning Chairman in `config.json`
+## 3. Using the Winning Chairman
 
-By default, every preset uses `"chairman": "rotate"`. When the user wants to pin the benchmark winner (or another preferred model) for a preset, merge the `chairman` override into `${OK_COUNCIL_HOME:-$HOME/.ok-council}/config.json`:
+By default, every preset uses `"chairman": "rotate"`. When the user wants the benchmark winner (or another preferred model) as Chairman, pass it per run with the `--chairman` flag (config.json can no longer pin a Chairman):
 
-```json
-{
-  "presets": {
-    "balanced": {
-      "chairman": "claude-sonnet-5.5"
-    }
-  }
-}
+```bash
+timeout 1200 node "<plugin-root>/scripts/council.mjs" run --preset balanced --chairman <winner> --query "<question>"
 ```
 
 Notes:
-- Overriding `chairman` alone keeps all built-in `models` for that preset intact.
+- `--chairman` applies to a single run only; it never modifies any file.
 - If a pinned Chairman fails during Phase 1 or Phase 3 of a future run, `ok-council` automatically falls back to the next healthy model so the run still succeeds.
-- Only write or modify `${OK_COUNCIL_HOME:-$HOME/.ok-council}/config.json` when the user explicitly asks to apply/pin the setting.
+- To make the pin permanent, open a plugin PR to change the preset's default chairman.

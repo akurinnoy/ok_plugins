@@ -149,7 +149,7 @@ You can pick a preset per prompt with flags, describe it in natural language, or
 
 4. **Stats & Chairman benchmarking in chat:**
    - `/ok-council-stats` or `@ok-council-stats` — view model accuracy, insight, win share, latency, and failure rates.
-   - `/ok-council-stats benchmark chairman --last 3 --preset balanced` — run blind Phase-3 Chairman evaluation on recent runs to see which model performs best before pinning `"chairman"` in `config.json`.
+   - `/ok-council-stats benchmark chairman --last 3 --preset balanced` — run blind Phase-3 Chairman evaluation on recent runs to see which model performs best before pinning one with the per-run `--chairman` flag.
 
 ### Direct CLI Commands
 
@@ -173,39 +173,55 @@ node plugins/ok-council/scripts/council.mjs benchmark-chairman --run council-176
 
 ## Configuration (`~/.ok-council/config.json`)
 
-Create `${OK_COUNCIL_HOME:-~/.ok-council}/config.json` to customize defaults, timeouts, pinned Chairmen, or custom presets:
+On first run the plugin writes a commented template to `~/.ok-council/config.json` (resolved from `${OK_COUNCIL_HOME:-~/.ok-council}`). The only setting is `defaultPreset` — uncomment its line to pick your default; every active value is your deliberate choice, everything else follows the plugin's built-in defaults.
 
-```json
+```jsonc
+// ok-council configuration.
+// The only setting is the default preset: hosted | balanced | frontier.
+// Defaults live in the plugin code. Other keys are ignored with a warning.
+// Regenerate with: node scripts/council.mjs config reset
 {
-  "defaultPreset": "balanced",
-  "timeoutMs": 600000,
-  "baseUrl": "https://api.enmaas.devshift.net",
-  "presets": {
-    "balanced": {
-      "chairman": "claude-sonnet-5.5"
-    },
-    "custom-pair": {
-      "chairman": "rotate",
-      "models": [
-        {
-          "name": "claude-opus-5.5",
-          "modelId": "claude-opus-5-5",
-          "provider": "anthropic",
-          "protocol": "anthropic-messages",
-          "effort": "medium"
-        },
-        {
-          "name": "gpt-6.2-astra",
-          "modelId": "gpt-6.2-astra",
-          "provider": "openai",
-          "protocol": "openai-responses",
-          "effort": "high"
-        }
-      ]
-    }
-  }
+  // "defaultPreset": "balanced",
+  "$generatedBy": "ok-council@2.1.0"
 }
 ```
+
+To change the default preset, uncomment the single `"defaultPreset"` line and set it to `hosted`, `balanced`, or `frontier`:
+
+```jsonc
+{
+  "defaultPreset": "frontier",
+  "$generatedBy": "ok-council@2.1.0"
+}
+```
+
+- **JSONC tolerance:** `//` line comments are stripped before parsing (string-aware, so `//` inside values like URLs survives). The template as shipped, the uncommented file, and pre-existing plain-JSON files all parse.
+- **`$generatedBy` stamp:** marks the plugin version that wrote the file. It is silently ignored by the loader, but when its version differs from the running plugin's, a one-line stderr note points at `config reset`.
+- **Override visibility:** when `config.json` sets `defaultPreset`, `council.mjs presets` prints an extra line: `- **Overridden by config.json:** defaultPreset`.
+
+### Removed keys (`v2.1.0` breaking change)
+
+The config schema was reduced to the single `defaultPreset` key. Keys honored by `2.0.0` no longer take effect: each one emits a one-line stderr warning with its replacement hint and is then ignored, and the built-in defaults apply.
+
+| Removed key | Use instead |
+|---|---|
+| `presets` | `--preset <name>` per run; model-lineup changes belong in a plugin PR |
+| `timeoutMs` | `--timeout-ms` flag |
+| `baseUrl` | `ENMAAS_BASE_URL` environment variable |
+
+Any other unknown key warns and is ignored the same way — the loader never throws on unknown keys. Strict validation remains only for an unknown `defaultPreset` value and malformed JSON.
+
+### `config reset`
+
+```bash
+# Back up the existing config.json to config.json.bak-<YYYYMMDD> (UTC date;
+# -2, -3, ... suffixes on same-day collisions), then write the fresh
+# template. Runs offline; never deletes the backup.
+node plugins/ok-council/scripts/council.mjs config reset
+node plugins/ok-council/scripts/council.mjs config reset --data-root /custom/dir
+```
+
+There is no automatic migration between plugin versions — reset, then diff against the `.bak` file by hand.
 
 ## Data & Persistence
 

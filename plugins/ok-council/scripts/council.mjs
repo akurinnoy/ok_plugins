@@ -1,6 +1,11 @@
 #!/usr/bin/env node
 import { readFileSync } from "node:fs";
-import { loadConfig, resolveDataRoot, resolvePreset } from "../lib/config.mjs";
+import {
+  loadConfig,
+  resetConfigFile,
+  resolveDataRoot,
+  resolvePreset,
+} from "../lib/config.mjs";
 import { loadRuns } from "../lib/storage.mjs";
 import { runCouncil } from "../lib/council.mjs";
 import {
@@ -21,9 +26,10 @@ const USAGE_TEXT = [
   "  stats               Print aggregated model quality & peer-review statistics (offline)",
   "  benchmark-chairman  Blind-benchmark all preset models as Phase-3 Chairman on saved runs",
   "  presets             List available council presets and member models (offline)",
+  "  config reset        Back up config.json and regenerate the commented template (offline)",
   "",
   "Options for `run`:",
-  "  --preset <name>         Preset name (hosted | balanced | frontier | custom)",
+  "  --preset <name>         Preset name (hosted | balanced | frontier)",
   "  --chairman <name|rotate> Pin Chairman model name/id or rotate (default: preset config)",
   "  --query <text>          Question / prompt text",
   "  --query-file <path>     Read question / prompt text from file (or pipe via stdin)",
@@ -45,6 +51,9 @@ const USAGE_TEXT = [
   "Options for `presets`:",
   "  --data-root <dir>       Override data directory",
   "",
+  "Options for `config reset`:",
+  "  --data-root <dir>       Override data directory",
+  "",
   "Environment:",
   "  ENMAAS_API_KEY          Required for `run` and `benchmark-chairman`",
   "  ENMAAS_BASE_URL         Optional gateway override (default: https://api.enmaas.devshift.net)",
@@ -64,6 +73,7 @@ function parseArgv(rawArgs) {
   const args = [...rawArgs];
   let help = false;
   let subcommand = null;
+  let configAction = null;
   const flags = {};
 
   const booleanFlags = new Set(["no-review", "help"]);
@@ -91,6 +101,11 @@ function parseArgv(rawArgs) {
     if (!token.startsWith("-")) {
       if (!subcommand) {
         subcommand = token;
+        i += 1;
+        continue;
+      }
+      if (subcommand === "config" && configAction === null) {
+        configAction = token;
         i += 1;
         continue;
       }
@@ -141,7 +156,7 @@ function parseArgv(rawArgs) {
     throw new CliUsageError(`Unknown flag "--${rawName}"`);
   }
 
-  return { help, subcommand, flags };
+  return { help, subcommand, configAction, flags };
 }
 
 function assertAllowedFlags(subcommand, flags, allowed) {
@@ -205,6 +220,12 @@ function formatPresetsMarkdown(config) {
     `- **Default Timeout:** \`${config.timeoutMs}ms\``,
   ];
 
+  if (config.overrides?.length > 0) {
+    lines.push(
+      `- **Overridden by config.json:** ${config.overrides.join(", ")}`
+    );
+  }
+
   for (const [presetName, preset] of Object.entries(config.presets)) {
     const defaultBadge =
       presetName === config.defaultPreset ? " _(default)_" : "";
@@ -236,7 +257,7 @@ function writeMarkdownStdout(md) {
 }
 
 async function main() {
-  const { help, subcommand, flags } = parseArgv(process.argv.slice(2));
+  const { help, subcommand, configAction, flags } = parseArgv(process.argv.slice(2));
 
   if (help || !subcommand) {
     if (help) {
@@ -244,7 +265,7 @@ async function main() {
       return;
     }
     throw new CliUsageError(
-      "Missing subcommand. Expected one of: run, stats, benchmark-chairman, presets (pass --help for usage)."
+      "Missing subcommand. Expected one of: run, stats, benchmark-chairman, presets, config reset (pass --help for usage)."
     );
   }
 
@@ -252,6 +273,28 @@ async function main() {
     typeof flags["data-root"] === "string" && flags["data-root"].trim().length > 0
       ? flags["data-root"].trim()
       : resolveDataRoot(process.env);
+
+  if (subcommand === "config") {
+    if (configAction !== "reset") {
+      throw new CliUsageError(
+        configAction === null
+          ? 'Missing action for subcommand "config". Expected: config reset.'
+          : `Unknown action "${configAction}" for subcommand "config". Expected: config reset.`
+      );
+    }
+    assertAllowedFlags("config reset", flags, ["data-root"]);
+    const { backedUpTo, configPath } = resetConfigFile(dataRoot);
+    writeMarkdownStdout(
+      [
+        "# Council Config Reset",
+        "",
+        `- **Backed up to:** ${backedUpTo === null ? "(none)" : `\`${backedUpTo}\``}`,
+        `- **Config file:** \`${configPath}\``,
+        "",
+      ].join("\n")
+    );
+    return;
+  }
 
   if (subcommand === "presets") {
     assertAllowedFlags("presets", flags, ["data-root"]);
@@ -381,7 +424,7 @@ async function main() {
   }
 
   throw new CliUsageError(
-    `Unknown subcommand "${subcommand}". Expected one of: run, stats, benchmark-chairman, presets.`
+    `Unknown subcommand "${subcommand}". Expected one of: run, stats, benchmark-chairman, presets, config reset.`
   );
 }
 

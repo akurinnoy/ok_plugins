@@ -14,6 +14,8 @@ import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { CONFIG_TEMPLATE } from "../lib/config.mjs";
+
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const POST_SCRIPT = join(__dirname, "..", "scripts", "post-comments.sh");
 const CLI_MODULE_URL = new URL("../scripts/pr-review.mjs", import.meta.url);
@@ -346,6 +348,175 @@ describe("pr-review.mjs CLI (runCli)", () => {
       Object.keys(parsed.presets).sort(),
       ["anthropic", "default", "google", "hosted", "openai"]
     );
+  });
+
+  it("`config reset` regenerates config.json offline with UTC-dated backups and `presets` highlights config overrides", async (t) => {
+    const { runCli } = await import(CLI_MODULE_URL.href);
+    const dataRoot = makeTempDir(t, "ok-pr-review-cli-config-reset-");
+    const configPath = join(dataRoot, "config.json");
+    // resetConfigFile stamps backups with the UTC date (toISOString), never local time.
+    const todayStamp = new Date()
+      .toISOString()
+      .slice(0, 10)
+      .replaceAll("-", "");
+    // No ENMAAS_API_KEY anywhere: `config reset` and `presets` are offline.
+    const env = { OK_PR_REVIEW_HOME: dataRoot };
+
+    // 1. Fresh data root: exit 0, "(none)" backup, template written
+    {
+      const out = createCollector();
+      const err = createCollector();
+      const code = await runCli(["config", "reset", "--data-root", dataRoot], {
+        env,
+        stdout: out.stream,
+        stderr: err.stream,
+      });
+      assert.equal(code, 0, `stderr: ${err.output}`);
+      assert.match(out.output, /# PR Review Config Reset/);
+      assert.match(out.output, /- \*\*Backed up to:\*\* \(none\)/);
+      assert.match(out.output, /- \*\*Config file:\*\*/);
+      assert.ok(
+        out.output.includes(configPath),
+        "stdout must mention the config file path"
+      );
+      assert.equal(readFileSync(configPath, "utf8"), CONFIG_TEMPLATE);
+    }
+
+    // Fresh template sets no active override: presets omits the overrides line
+    {
+      const out = createCollector();
+      const err = createCollector();
+      const code = await runCli(["presets", "--data-root", dataRoot], {
+        env,
+        stdout: out.stream,
+        stderr: err.stream,
+      });
+      assert.equal(code, 0, `stderr: ${err.output}`);
+      assert.doesNotMatch(out.output, /Overridden by config\.json/);
+    }
+
+    // 2. Pre-seeded config.json is backed up intact and replaced by the template
+    const seededConfig = JSON.stringify({ defaultPreset: "hosted" });
+    writeFileSync(configPath, seededConfig, "utf8");
+    {
+      const out = createCollector();
+      const err = createCollector();
+      const code = await runCli(["config", "reset"], {
+        env,
+        stdout: out.stream,
+        stderr: err.stream,
+      });
+      assert.equal(code, 0, `stderr: ${err.output}`);
+      const backupPath = `${configPath}.bak-${todayStamp}`;
+      assert.equal(
+        existsSync(backupPath),
+        true,
+        `Expected UTC-dated backup at ${backupPath}`
+      );
+      assert.equal(
+        readFileSync(backupPath, "utf8"),
+        seededConfig,
+        "Backup must keep the previous config content intact"
+      );
+      assert.ok(
+        out.output.includes(backupPath),
+        "stdout must mention the backup path"
+      );
+      assert.equal(readFileSync(configPath, "utf8"), CONFIG_TEMPLATE);
+    }
+
+    // 3. Second same-day reset (resolved via OK_PR_REVIEW_HOME) collides → -2 suffix
+    {
+      const out = createCollector();
+      const err = createCollector();
+      const code = await runCli(["config", "reset"], {
+        env,
+        stdout: out.stream,
+        stderr: err.stream,
+      });
+      assert.equal(code, 0, `stderr: ${err.output}`);
+      const backupPath2 = `${configPath}.bak-${todayStamp}-2`;
+      assert.equal(
+        existsSync(backupPath2),
+        true,
+        `Expected collision-suffixed backup at ${backupPath2}`
+      );
+      assert.equal(readFileSync(backupPath2, "utf8"), CONFIG_TEMPLATE);
+      assert.equal(readFileSync(configPath, "utf8"), CONFIG_TEMPLATE);
+    }
+
+    // 4. `config` alone, `config bogus`, and an extra positional are usage errors (exit 2)
+    for (const argv of [
+      ["config"],
+      ["config", "bogus"],
+      ["config", "reset", "extra"],
+    ]) {
+      const out = createCollector();
+      const err = createCollector();
+      const code = await runCli(argv, {
+        env,
+        stdout: out.stream,
+        stderr: err.stream,
+      });
+      assert.equal(code, 2, `Expected exit 2 for: ${argv.join(" ")}`);
+      assert.match(err.output, /config reset/);
+    }
+
+    // 5. --help and the unknown-subcommand error mention `config reset`
+    {
+      const out = createCollector();
+      const err = createCollector();
+      const code = await runCli(["--help"], {
+        env,
+        stdout: out.stream,
+        stderr: err.stream,
+      });
+      assert.equal(code, 0);
+      assert.match(out.output, /config reset/);
+    }
+    {
+      const out = createCollector();
+      const err = createCollector();
+      const code = await runCli(
+        ["definitely-not-a-subcommand", "--data-root", dataRoot],
+        { env, stdout: out.stream, stderr: err.stream }
+      );
+      assert.equal(code, 2);
+      assert.match(err.output, /config reset/);
+    }
+
+    // 6. presets highlights config overrides and warns about the unknown key
+    writeFileSync(
+      configPath,
+      JSON.stringify({ defaultPreset: "hosted", bogus: 1 }),
+      "utf8"
+    );
+    {
+      const out = createCollector();
+      const err = createCollector();
+      const code = await runCli(["presets", "--data-root", dataRoot], {
+        env,
+        stdout: out.stream,
+        stderr: err.stream,
+      });
+      assert.equal(code, 0, `stderr: ${err.output}`);
+      const outLines = out.output.split("\n");
+      const budgetIdx = outLines.findIndex((line) =>
+        line.startsWith("- **Comment Budget:**")
+      );
+      assert.ok(budgetIdx !== -1, "Expected a Comment Budget line");
+      assert.equal(
+        outLines[budgetIdx + 1],
+        "- **Overridden by config.json:** defaultPreset",
+        "Overrides line must immediately follow the Comment Budget line"
+      );
+      assert.ok(
+        err.output.includes(
+          '[ok-pr-review] warning: unknown config.json key "bogus" (supported keys: defaultPreset) (ignored)'
+        ),
+        `Expected unknown-key warning on stderr, got: ${err.output}`
+      );
+    }
   });
 
   it("maps preset shorthand flags, validates usage errors (exit 2), and enforces ENMAAS_API_KEY on LLM commands (exit 1)", async (t) => {

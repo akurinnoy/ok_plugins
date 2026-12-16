@@ -1,25 +1,21 @@
-import { accessSync, constants, existsSync, readFileSync, statSync } from "node:fs";
+import {
+  accessSync,
+  constants,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+
+export const PLUGIN_VERSION = "2.1.0";
 
 export const DEFAULT_BASE_URL = "https://api.enmaas.devshift.net";
 export const DEFAULT_TIMEOUT_MS = 600_000;
 export const DEFAULT_COMMENT_BUDGET = 12;
-
-const VALID_PROTOCOLS = new Set([
-  "anthropic-messages",
-  "openai-responses",
-  "openai-chat",
-]);
-
-const SINGLE_STAGE_ROLES = [
-  "deepReview",
-  "impact",
-  "verifyCode",
-  "crossChecker",
-  "synthesis",
-  "mechanical",
-];
 
 function deepFreeze(value) {
   if (value && typeof value === "object") {
@@ -216,6 +212,100 @@ function clonePreset(preset) {
   };
 }
 
+export const CONFIG_TEMPLATE = `// ok-pr-review configuration.
+// The only setting is the default preset: default (alias --mix) | hosted | anthropic | openai | google.
+// Defaults live in the plugin code. Other keys are ignored with a warning.
+// Regenerate with: node scripts/pr-review.mjs config reset
+{
+  // "defaultPreset": "default",
+  "$generatedBy": "ok-pr-review@${PLUGIN_VERSION}"
+}
+`;
+
+// Single-pass, string-aware // comment stripper: comment markers inside
+// double-quoted strings (URLs, "//" literals) are preserved verbatim, while
+// // outside strings removes everything up to (not including) the newline.
+export function stripJsoncComments(text) {
+  if (typeof text !== "string") {
+    return text;
+  }
+  let out = "";
+  let inString = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inString) {
+      out += ch;
+      if (ch === "\\") {
+        if (i + 1 < text.length) {
+          out += text[i + 1];
+          i += 1;
+        }
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      out += ch;
+      continue;
+    }
+    if (ch === "/" && text[i + 1] === "/") {
+      while (i < text.length && text[i] !== "\n") {
+        i += 1;
+      }
+      if (i < text.length) {
+        out += "\n";
+      }
+      continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+// Best-effort bootstrap: write the commented template when config.json is
+// missing. Never overwrites and never throws — any failure is returned.
+export function ensureConfigFile(dataRoot, opts = {}) {
+  const configPath = opts?.configPath ?? join(dataRoot, "config.json");
+  try {
+    if (existsSync(configPath)) {
+      return { created: false, configPath };
+    }
+    mkdirSync(dataRoot, { recursive: true });
+    writeFileSync(configPath, CONFIG_TEMPLATE, "utf8");
+    return { created: true, configPath };
+  } catch (err) {
+    return {
+      created: false,
+      configPath,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+// Back up the existing config.json (config.json.bak-<YYYYMMDD>, with -2, -3,
+// ... suffixes on same-day collisions), then write a fresh template. Unlike
+// the silent bootstrap, this throws when the write fails.
+export function resetConfigFile(dataRoot, opts = {}) {
+  const configPath = opts?.configPath ?? join(dataRoot, "config.json");
+  let backedUpTo = null;
+  if (existsSync(configPath)) {
+    const stamp = new Date().toISOString().slice(0, 10).replaceAll("-", "");
+    let candidate = `${configPath}.bak-${stamp}`;
+    let suffix = 2;
+    while (existsSync(candidate)) {
+      candidate = `${configPath}.bak-${stamp}-${suffix}`;
+      suffix += 1;
+    }
+    renameSync(configPath, candidate);
+    backedUpTo = candidate;
+  }
+  mkdirSync(dataRoot, { recursive: true });
+  writeFileSync(configPath, CONFIG_TEMPLATE, "utf8");
+  return { backedUpTo, configPath };
+}
+
 function resolveHomeDir(env = process.env, homeDir) {
   if (typeof homeDir === "string" && homeDir.trim().length > 0) {
     return homeDir.trim();
@@ -234,18 +324,6 @@ function expandHome(targetPath, home) {
     return join(home, targetPath.slice(2));
   }
   return targetPath;
-}
-
-function normalizeBaseUrl(rawUrl) {
-  const normalized = rawUrl
-    .trim()
-    .replace(/\/+$/, "")
-    .replace(/\/v1$/i, "")
-    .replace(/\/+$/, "");
-  if (normalized.length === 0) {
-    throw new Error(`"baseUrl" must be a valid non-empty URL`);
-  }
-  return normalized;
 }
 
 function isReadableFile(filePath) {
@@ -275,12 +353,7 @@ export function resolveDataRoot(overrideDir, env = process.env, homeDir) {
   return join(home, ".ok-pr-review");
 }
 
-export function resolveVoiceProfilePath(
-  config = {},
-  dataRoot,
-  env = process.env,
-  homeDir
-) {
+export function resolveVoiceProfilePath(dataRoot, env = process.env, homeDir) {
   const home = resolveHomeDir(env, homeDir);
   const resolvedDataRoot =
     typeof dataRoot === "string" && dataRoot.trim().length > 0
@@ -294,12 +367,6 @@ export function resolveVoiceProfilePath(
   ) {
     candidates.push(expandHome(env.OK_PR_REVIEW_VOICE_PROFILE.trim(), home));
   }
-  if (
-    typeof config?.voiceProfilePath === "string" &&
-    config.voiceProfilePath.trim().length > 0
-  ) {
-    candidates.push(expandHome(config.voiceProfilePath.trim(), home));
-  }
   candidates.push(join(resolvedDataRoot, "voice-profile.md"));
   candidates.push(join(home, ".claude", "voice", "profile.md"));
 
@@ -311,148 +378,36 @@ export function resolveVoiceProfilePath(
   return null;
 }
 
-function resolveModelEntry(presetName, roleLabel, rawValue) {
-  if (typeof rawValue === "string") {
-    const key = rawValue.trim();
-    if (key.length === 0) {
-      throw new Error(
-        `Preset "${presetName}" ${roleLabel} model reference cannot be empty`
-      );
-    }
-    if (Object.hasOwn(MODEL_CATALOG, key)) {
-      return cloneModelSpec(MODEL_CATALOG[key]);
-    }
-    const byModelId = Object.values(MODEL_CATALOG).find(
-      (entry) => entry.modelId === key
-    );
-    if (byModelId) {
-      return cloneModelSpec(byModelId);
-    }
-    throw new Error(
-      `Preset "${presetName}" ${roleLabel} references unknown catalog model "${key}". Available models: ${Object.keys(MODEL_CATALOG).join(", ")}`
-    );
-  }
-
-  if (!isPlainObject(rawValue)) {
-    throw new Error(
-      `Preset "${presetName}" ${roleLabel} must be a catalog model name or ModelSpec object`
-    );
-  }
-
-  if (typeof rawValue.name !== "string" || rawValue.name.trim().length === 0) {
-    throw new Error(
-      `Preset "${presetName}" ${roleLabel} model must define a non-empty "name"`
-    );
-  }
-  if (
-    typeof rawValue.modelId !== "string" ||
-    rawValue.modelId.trim().length === 0
-  ) {
-    throw new Error(
-      `Preset "${presetName}" ${roleLabel} model "${rawValue.name}" must define a non-empty "modelId"`
-    );
-  }
-  const provider =
-    rawValue.provider === undefined ? "custom" : rawValue.provider;
-  if (typeof provider !== "string" || provider.trim().length === 0) {
-    throw new Error(
-      `Preset "${presetName}" ${roleLabel} model "${rawValue.name}" must define a non-empty "provider"`
-    );
-  }
-  if (
-    typeof rawValue.protocol !== "string" ||
-    !VALID_PROTOCOLS.has(rawValue.protocol)
-  ) {
-    throw new Error(
-      `Preset "${presetName}" ${roleLabel} model "${rawValue.name}" has unknown protocol "${rawValue.protocol}". Expected one of: ${[...VALID_PROTOCOLS].join(", ")}`
-    );
-  }
-
-  const normalized = {
-    name: rawValue.name.trim(),
-    modelId: rawValue.modelId.trim(),
-    provider: provider.trim(),
-    protocol: rawValue.protocol,
-  };
-
-  if (rawValue.effort !== undefined) {
-    if (
-      typeof rawValue.effort !== "string" ||
-      rawValue.effort.trim().length === 0
-    ) {
-      throw new Error(
-        `Preset "${presetName}" ${roleLabel} model "${rawValue.name}" has invalid "effort"`
-      );
-    }
-    normalized.effort = rawValue.effort.trim();
-  }
-
-  if (rawValue.timeoutMs !== undefined) {
-    if (
-      typeof rawValue.timeoutMs !== "number" ||
-      !Number.isFinite(rawValue.timeoutMs) ||
-      rawValue.timeoutMs <= 0
-    ) {
-      throw new Error(
-        `Preset "${presetName}" ${roleLabel} model "${rawValue.name}" must have a positive numeric "timeoutMs"`
-      );
-    }
-    normalized.timeoutMs = rawValue.timeoutMs;
-  }
-
-  return normalized;
-}
-
-function validatePreset(presetName, override, basePreset) {
-  if (!isPlainObject(override)) {
-    throw new Error(`Preset "${presetName}" must be an object`);
-  }
-
-  const rawReviewers =
-    override.reviewers !== undefined ? override.reviewers : basePreset?.reviewers;
-  if (!Array.isArray(rawReviewers) || rawReviewers.length === 0) {
-    throw new Error(
-      `Preset "${presetName}" has empty "reviewers": must define at least 1 reviewer`
-    );
-  }
-
-  const seenNames = new Set();
-  const reviewers = rawReviewers.map((entry, idx) => {
-    const spec = resolveModelEntry(presetName, `reviewers[${idx}]`, entry);
-    if (seenNames.has(spec.name)) {
-      throw new Error(
-        `Preset "${presetName}" contains duplicate reviewer name "${spec.name}"`
-      );
-    }
-    seenNames.add(spec.name);
-    return spec;
-  });
-
-  const resolved = {
-    name: presetName,
-    reviewers,
-  };
-
-  for (const role of SINGLE_STAGE_ROLES) {
-    if (override[role] !== undefined) {
-      resolved[role] = resolveModelEntry(presetName, role, override[role]);
-    } else if (basePreset?.[role]) {
-      resolved[role] = cloneModelSpec(basePreset[role]);
-    } else {
-      resolved[role] = cloneModelSpec(BUILTIN_PRESETS.default[role]);
-    }
-  }
-
-  return resolved;
-}
+// Replacement hints for keys honored by <= 2.0.0 configs. Every non-defaultPreset,
+// non-$-prefixed key warns to stderr and is ignored — never throws.
+const REMOVED_KEY_HINTS = {
+  presets: "use --preset <name> per run, or open a PR to change preset contents",
+  timeoutMs: "use --timeout-ms",
+  commentBudget: "use --budget",
+  baseUrl: "use the ENMAAS_BASE_URL environment variable",
+  voiceProfilePath: "use the OK_PR_REVIEW_VOICE_PROFILE environment variable",
+};
 
 export function loadConfig(opts = {}) {
   const env = opts?.env ?? process.env;
   const home = resolveHomeDir(env, opts?.homeDir);
   const dataRoot = resolveDataRoot(opts?.dataRoot, env, home);
   const configPath = opts?.configPath ?? join(dataRoot, "config.json");
+  const stderr = opts?.stderr ?? process.stderr;
+
+  const emit = (message) => {
+    try {
+      stderr.write(`${message}\n`);
+    } catch {
+      // Diagnostics must never break config loading.
+    }
+  };
 
   let userConfig = {};
+  if (!existsSync(configPath)) {
+    // Lazy bootstrap of the commented template; failures are ignored.
+    ensureConfigFile(dataRoot, { configPath });
+  }
   if (existsSync(configPath)) {
     let rawText;
     try {
@@ -464,7 +419,7 @@ export function loadConfig(opts = {}) {
     }
     let parsed;
     try {
-      parsed = JSON.parse(rawText);
+      parsed = JSON.parse(stripJsoncComments(rawText));
     } catch (err) {
       throw new Error(
         `Invalid JSON in ok-pr-review config at ${configPath}: ${err.message}`
@@ -483,16 +438,19 @@ export function loadConfig(opts = {}) {
     presets[key] = clonePreset(preset);
   }
 
-  if (userConfig.presets !== undefined) {
-    if (!isPlainObject(userConfig.presets)) {
-      throw new Error(`"presets" in ${configPath} must be an object`);
+  const overrides = [];
+  for (const key of Object.keys(userConfig)) {
+    if (key === "defaultPreset" || key.startsWith("$")) {
+      continue;
     }
-    for (const [rawPresetName, override] of Object.entries(userConfig.presets)) {
-      const presetName = rawPresetName === "mix" ? "default" : rawPresetName;
-      presets[presetName] = validatePreset(
-        presetName,
-        override,
-        presets[presetName]
+    const hint = REMOVED_KEY_HINTS[key];
+    if (hint !== undefined) {
+      emit(
+        `[ok-pr-review] warning: config.json key "${key}" is no longer supported; ${hint} (ignored)`
+      );
+    } else {
+      emit(
+        `[ok-pr-review] warning: unknown config.json key "${key}" (supported keys: defaultPreset) (ignored)`
       );
     }
   }
@@ -515,71 +473,38 @@ export function loadConfig(opts = {}) {
       `Unknown defaultPreset "${trimmedDefault}". Available presets: ${Object.keys(presets).join(", ")}`
     );
   }
-
-  const timeoutMs =
-    userConfig.timeoutMs !== undefined
-      ? userConfig.timeoutMs
-      : DEFAULT_TIMEOUT_MS;
-  if (
-    typeof timeoutMs !== "number" ||
-    !Number.isFinite(timeoutMs) ||
-    timeoutMs <= 0
-  ) {
-    throw new Error(`"timeoutMs" must be a positive finite number`);
+  if (userConfig.defaultPreset !== undefined) {
+    overrides.push("defaultPreset");
   }
 
-  const commentBudget =
-    userConfig.commentBudget !== undefined
-      ? userConfig.commentBudget
-      : DEFAULT_COMMENT_BUDGET;
-  if (
-    typeof commentBudget !== "number" ||
-    !Number.isInteger(commentBudget) ||
-    commentBudget < 1
-  ) {
-    throw new Error(`"commentBudget" must be a positive integer`);
-  }
-
-  if (
-    userConfig.voiceProfilePath !== undefined &&
-    userConfig.voiceProfilePath !== null &&
-    typeof userConfig.voiceProfilePath !== "string"
-  ) {
-    throw new Error(`"voiceProfilePath" must be a string`);
-  }
-
-  let baseUrl = DEFAULT_BASE_URL;
-  if (userConfig.baseUrl !== undefined) {
-    if (
-      typeof userConfig.baseUrl !== "string" ||
-      userConfig.baseUrl.trim().length === 0
-    ) {
-      throw new Error(`"baseUrl" must be a non-empty string`);
+  const stamp = userConfig.$generatedBy;
+  if (typeof stamp === "string") {
+    const atIndex = stamp.lastIndexOf("@");
+    const stampVersion = atIndex === -1 ? stamp : stamp.slice(atIndex + 1);
+    if (stampVersion !== PLUGIN_VERSION) {
+      emit(
+        `[ok-pr-review] note: config.json was generated by ${stamp}; this is ok-pr-review@${PLUGIN_VERSION}. Run \`node scripts/pr-review.mjs config reset\` to regenerate.`
+      );
     }
-    baseUrl = normalizeBaseUrl(userConfig.baseUrl);
   }
-  if (
+
+  const baseUrl =
     typeof env?.ENMAAS_BASE_URL === "string" &&
     env.ENMAAS_BASE_URL.trim().length > 0
-  ) {
-    baseUrl = normalizeBaseUrl(env.ENMAAS_BASE_URL);
-  }
+      ? env.ENMAAS_BASE_URL.trim()
+      : DEFAULT_BASE_URL;
 
-  const voiceProfilePath = resolveVoiceProfilePath(
-    userConfig,
-    dataRoot,
-    env,
-    home
-  );
+  const voiceProfilePath = resolveVoiceProfilePath(dataRoot, env, home);
 
   return {
     dataRoot,
     baseUrl,
-    timeoutMs,
-    commentBudget,
+    timeoutMs: DEFAULT_TIMEOUT_MS,
+    commentBudget: DEFAULT_COMMENT_BUDGET,
     defaultPreset: normalizedDefaultPreset,
     voiceProfilePath,
     presets,
+    overrides,
   };
 }
 

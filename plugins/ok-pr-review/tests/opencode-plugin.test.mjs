@@ -15,6 +15,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import plugin, { loadSkills, parseSkillMarkdown } from "../index.js";
+import { CONFIG_TEMPLATE } from "../lib/config.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PLUGIN_ROOT = resolve(__dirname, "..");
@@ -98,6 +99,11 @@ test("loadSkills skips unreadable SKILL.md directories and plugin.setup isolates
   await assert.doesNotReject(() => plugin.setup({ skill: { transform: 42 } }));
 
   const tmpSkills = mkdtempSync(join(tmpdir(), "ok-pr-review-skills-"));
+  // Point OK_PR_REVIEW_HOME at a temp dir so setup()'s config bootstrap
+  // never writes into the real ~/.ok-pr-review/.
+  const tmpHome = mkdtempSync(join(tmpdir(), "ok-pr-review-home-"));
+  const previousHome = process.env.OK_PR_REVIEW_HOME;
+  process.env.OK_PR_REVIEW_HOME = tmpHome;
   const origError = console.error;
   const errors = [];
   console.error = (...args) => errors.push(args.join(" "));
@@ -135,13 +141,33 @@ test("loadSkills skips unreadable SKILL.md directories and plugin.setup isolates
     );
   } finally {
     console.error = origError;
+    if (previousHome === undefined) {
+      delete process.env.OK_PR_REVIEW_HOME;
+    } else {
+      process.env.OK_PR_REVIEW_HOME = previousHome;
+    }
     rmSync(tmpSkills, { recursive: true, force: true });
+    rmSync(tmpHome, { recursive: true, force: true });
   }
 });
 
-test("plugin.setup registers ok-pr-review with required presets, subcommands, timeout guidance, and human confirmation gate", async () => {
+test("plugin.setup registers ok-pr-review with required presets, subcommands, timeout guidance, and human confirmation gate", async (t) => {
   const registered = [];
   let transformCalls = 0;
+
+  // Point OK_PR_REVIEW_HOME at a temp dir so setup()'s config bootstrap
+  // never writes into the real ~/.ok-pr-review/.
+  const tmpHome = mkdtempSync(join(tmpdir(), "ok-pr-review-home-"));
+  const previousHome = process.env.OK_PR_REVIEW_HOME;
+  process.env.OK_PR_REVIEW_HOME = tmpHome;
+  t.after(() => {
+    if (previousHome === undefined) {
+      delete process.env.OK_PR_REVIEW_HOME;
+    } else {
+      process.env.OK_PR_REVIEW_HOME = previousHome;
+    }
+    rmSync(tmpHome, { recursive: true, force: true });
+  });
 
   await plugin.setup({
     skill: {
@@ -255,7 +281,53 @@ test("plugin.setup registers ok-pr-review with required presets, subcommands, ti
   }
 });
 
-test("legacy cleanup, forbidden references, and v2.0.0 manifest parity across harnesses", () => {
+test("setup() bootstraps a stamped config template under OK_PR_REVIEW_HOME and never overwrites a hand-edited config", async () => {
+  const tmpHome = mkdtempSync(join(tmpdir(), "ok-pr-review-setup-bootstrap-"));
+  const previousHome = process.env.OK_PR_REVIEW_HOME;
+  process.env.OK_PR_REVIEW_HOME = tmpHome;
+
+  const mockCtx = {
+    skill: {
+      async transform(fn) {
+        fn({
+          add() {},
+        });
+      },
+    },
+  };
+
+  try {
+    await plugin.setup(mockCtx);
+
+    const configPath = join(tmpHome, "config.json");
+    assert.equal(
+      existsSync(configPath),
+      true,
+      "Expected setup() to bootstrap config.json under OK_PR_REVIEW_HOME"
+    );
+    const bootstrapped = readFileSync(configPath, "utf8");
+    assert.ok(
+      bootstrapped.includes("$generatedBy"),
+      "Expected the bootstrapped config to carry the $generatedBy stamp"
+    );
+    assert.equal(bootstrapped, CONFIG_TEMPLATE);
+
+    // A hand-edited config must survive a second setup() call byte-identically.
+    const handEdited = '{ "defaultPreset": "hosted" }\n';
+    writeFileSync(configPath, handEdited, "utf8");
+    await plugin.setup(mockCtx);
+    assert.equal(readFileSync(configPath, "utf8"), handEdited);
+  } finally {
+    if (previousHome === undefined) {
+      delete process.env.OK_PR_REVIEW_HOME;
+    } else {
+      process.env.OK_PR_REVIEW_HOME = previousHome;
+    }
+    rmSync(tmpHome, { recursive: true, force: true });
+  }
+});
+
+test("legacy cleanup, forbidden references, and v2.1.0 manifest parity across harnesses", () => {
   // Retired files/directories must not exist
   for (const retiredRel of [
     "PR_REVIEW_WORKFLOW.md",
@@ -290,21 +362,21 @@ test("legacy cleanup, forbidden references, and v2.0.0 manifest parity across ha
   const rootReadme = readFileSync(join(REPO_ROOT, "README.md"), "utf8");
 
   assert.equal(pkg.name, "ok-pr-review");
-  assert.equal(pkg.version, "2.0.0");
+  assert.equal(pkg.version, "2.1.0");
   assert.equal(pkg.type, "module");
   assert.equal(pkg.main, "index.js");
   assert.equal(pkg.dependencies, undefined);
   assert.equal(pkg.devDependencies, undefined);
 
   assert.equal(claudeManifest.name, "ok-pr-review");
-  assert.equal(claudeManifest.version, "2.0.0");
+  assert.equal(claudeManifest.version, "2.1.0");
   assert.ok(
     typeof claudeManifest.description === "string" &&
       claudeManifest.description.length > 20
   );
 
   assert.equal(codexManifest.name, "ok-pr-review");
-  assert.equal(codexManifest.version, "2.0.0");
+  assert.equal(codexManifest.version, "2.1.0");
   assert.equal(codexManifest.skills, "./skills/");
   assert.deepEqual(codexManifest.hooks, {});
 
