@@ -387,3 +387,126 @@ test("queryModel rejects with a timeout message when the request exceeds timeout
 test("queryModel rejects when ENMAAS_API_KEY is missing", async () => {
   await assert.rejects(() => queryModel(CHAT_SPEC, "p", {}), /ENMAAS_API_KEY/);
 });
+
+function sseResponse(events) {
+  const body = events
+    .map(({ event, data }) => `${event ? `event: ${event}\n` : ""}data: ${JSON.stringify(data)}\n\n`)
+    .join("");
+  return new Response(body, {
+    status: 200,
+    headers: { "content-type": "text/event-stream" },
+  });
+}
+
+const READ_FILE_TOOL = {
+  name: "read_file",
+  description: "read",
+  input_schema: { type: "object", properties: { path: { type: "string" } } },
+};
+
+test("queryModel runs the tool loop over anthropic-messages (streamed tool_use)", async () => {
+  const requests = [];
+  const stub = async (url, init) => {
+    const body = JSON.parse(init.body);
+    requests.push({ url, body });
+    if (requests.length === 1) {
+      return sseResponse([
+        { event: "message_start", data: { type: "message_start", message: { id: "m1" } } },
+        { event: "content_block_start", data: { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } } },
+        { event: "content_block_delta", data: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Looking." } } },
+        { event: "content_block_stop", data: { type: "content_block_stop", index: 0 } },
+        { event: "content_block_start", data: { type: "content_block_start", index: 1, content_block: { type: "tool_use", id: "toolu_1", name: "read_file", input: {} } } },
+        { event: "content_block_delta", data: { type: "content_block_delta", index: 1, delta: { type: "input_json_delta", partial_json: '{"path":' } } },
+        { event: "content_block_delta", data: { type: "content_block_delta", index: 1, delta: { type: "input_json_delta", partial_json: '"README.md"}' } } },
+        { event: "content_block_stop", data: { type: "content_block_stop", index: 1 } },
+        { event: "message_delta", data: { type: "message_delta", delta: { stop_reason: "tool_use" } } },
+        { event: "message_stop", data: { type: "message_stop" } },
+      ]);
+    }
+    return sseResponse([
+      { event: "content_block_start", data: { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } } },
+      { event: "content_block_delta", data: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "anthropic " } } },
+      { event: "content_block_delta", data: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "final" } } },
+      { event: "message_stop", data: { type: "message_stop" } },
+    ]);
+  };
+  const spec = { name: "A", modelId: "claude-x", provider: "anthropic", protocol: "anthropic-messages" };
+  const executed = [];
+  const result = await withFetch(stub, () =>
+    queryModel(spec, "review", {
+      apiKey: "k",
+      tools: [READ_FILE_TOOL],
+      executeTool: async (name, args) => {
+        executed.push([name, args]);
+        return "file body";
+      },
+    })
+  );
+
+  assert.deepEqual(result, { text: "anthropic final" });
+  assert.equal(requests.length, 2);
+  assert.match(requests[0].url, /\/v1\/messages$/);
+  assert.deepEqual(requests[0].body.tools[0].input_schema, READ_FILE_TOOL.input_schema);
+  assert.deepEqual(executed, [["read_file", { path: "README.md" }]]);
+
+  const [, assistantMsg, resultMsg] = requests[1].body.messages;
+  assert.equal(assistantMsg.role, "assistant");
+  assert.deepEqual(
+    assistantMsg.content.find((b) => b.type === "tool_use"),
+    { type: "tool_use", id: "toolu_1", name: "read_file", input: { path: "README.md" } }
+  );
+  assert.equal(resultMsg.role, "user");
+  assert.deepEqual(resultMsg.content, [
+    { type: "tool_result", tool_use_id: "toolu_1", content: "file body" },
+  ]);
+});
+
+test("queryModel runs the tool loop over openai-responses (streamed function_call)", async () => {
+  const requests = [];
+  const stub = async (url, init) => {
+    requests.push({ url, body: JSON.parse(init.body) });
+    if (requests.length === 1) {
+      const item = { type: "function_call", id: "fc_1", call_id: "call_abc", name: "read_file", arguments: "" };
+      return sseResponse([
+        { event: "response.output_item.added", data: { type: "response.output_item.added", output_index: 0, item } },
+        { event: "response.function_call_arguments.delta", data: { type: "response.function_call_arguments.delta", output_index: 0, item_id: "fc_1", delta: '{"path":"README.md"}' } },
+        { event: "response.function_call_arguments.done", data: { type: "response.function_call_arguments.done", output_index: 0, item_id: "fc_1", arguments: '{"path":"README.md"}' } },
+        { event: "response.output_item.done", data: { type: "response.output_item.done", output_index: 0, item: { ...item, arguments: '{"path":"README.md"}' } } },
+        { event: "response.completed", data: { type: "response.completed", response: { output: [{ ...item, arguments: '{"path":"README.md"}' }] } } },
+      ]);
+    }
+    return sseResponse([
+      { event: "response.output_text.delta", data: { type: "response.output_text.delta", delta: "responses " } },
+      { event: "response.output_text.delta", data: { type: "response.output_text.delta", delta: "final" } },
+      { event: "response.completed", data: { type: "response.completed", response: { output: [] } } },
+    ]);
+  };
+  const spec = { name: "R", modelId: "gpt-x", provider: "openai", protocol: "openai-responses", effort: "high" };
+  const executed = [];
+  const result = await withFetch(stub, () =>
+    queryModel(spec, "review", {
+      apiKey: "k",
+      tools: [READ_FILE_TOOL],
+      executeTool: async (name, args) => {
+        executed.push([name, args]);
+        return "file body";
+      },
+    })
+  );
+
+  assert.deepEqual(result, { text: "responses final" });
+  assert.equal(requests.length, 2);
+  assert.match(requests[0].url, /\/v1\/responses$/);
+  assert.equal(requests[0].body.tools[0].type, "function");
+  assert.equal(requests[0].body.tools[0].name, "read_file");
+  assert.deepEqual(requests[0].body.reasoning, { effort: "high" });
+  assert.deepEqual(executed, [["read_file", { path: "README.md" }]]);
+
+  const input = requests[1].body.input;
+  assert.ok(input.some((i) => i.type === "function_call" && i.call_id === "call_abc"));
+  assert.deepEqual(input.find((i) => i.type === "function_call_output"), {
+    type: "function_call_output",
+    call_id: "call_abc",
+    output: "file body",
+  });
+});
