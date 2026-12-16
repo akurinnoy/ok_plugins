@@ -92,6 +92,11 @@ test("loadSkills skips unreadable SKILL.md entries and plugin.setup handles malf
   await assert.doesNotReject(() => plugin.setup({ skill: { transform: 42 } }));
 
   const tmpSkills = mkdtempSync(join(tmpdir(), "ok-issue-cycle-skills-"));
+  // Point OK_ISSUE_CYCLE_HOME at a temp dir so setup()'s config bootstrap
+  // never writes into the real ~/.ok-issue-cycle/.
+  const tmpHome = mkdtempSync(join(tmpdir(), "ok-issue-cycle-home-"));
+  const previousHome = process.env.OK_ISSUE_CYCLE_HOME;
+  process.env.OK_ISSUE_CYCLE_HOME = tmpHome;
   const origError = console.error;
   const errors = [];
   console.error = (...args) => errors.push(args.join(" "));
@@ -126,13 +131,33 @@ test("loadSkills skips unreadable SKILL.md entries and plugin.setup handles malf
     );
   } finally {
     console.error = origError;
+    if (previousHome === undefined) {
+      delete process.env.OK_ISSUE_CYCLE_HOME;
+    } else {
+      process.env.OK_ISSUE_CYCLE_HOME = previousHome;
+    }
     rmSync(tmpSkills, { recursive: true, force: true });
+    rmSync(tmpHome, { recursive: true, force: true });
   }
 });
 
-test("plugin.setup registers ok-issue-cycle with valid metadata, workflow invariants, and draft.add error isolation", async () => {
+test("plugin.setup registers ok-issue-cycle with valid metadata, workflow invariants, and draft.add error isolation", async (t) => {
   const registered = [];
   let transformCalls = 0;
+
+  // Point OK_ISSUE_CYCLE_HOME at a temp dir so setup()'s config bootstrap
+  // never writes into the real ~/.ok-issue-cycle/.
+  const tmpHome = mkdtempSync(join(tmpdir(), "ok-issue-cycle-home-"));
+  const previousHome = process.env.OK_ISSUE_CYCLE_HOME;
+  process.env.OK_ISSUE_CYCLE_HOME = tmpHome;
+  t.after(() => {
+    if (previousHome === undefined) {
+      delete process.env.OK_ISSUE_CYCLE_HOME;
+    } else {
+      process.env.OK_ISSUE_CYCLE_HOME = previousHome;
+    }
+    rmSync(tmpHome, { recursive: true, force: true });
+  });
 
   await plugin.setup({
     skill: {
@@ -172,15 +197,28 @@ test("plugin.setup registers ok-issue-cycle with valid metadata, workflow invari
     "architectural",
     "ok-council",
     "brainstorming",
-    "writing-plans",
-    "subagent-driven-development",
+    "--preset <name>",
+    "--council-preset <hosted|balanced|frontier>",
     "--council",
     "--no-council",
     "--brainstorm",
     "--skip-design",
-    "--hosted",
-    "--balanced",
-    "--frontier",
+    "--chairman",
+    "--no-review",
+    "runs/issue-",
+    "issue-cycle.mjs presets",
+    "issue-cycle.mjs spec",
+    "issue-cycle.mjs plan",
+    "issue-cycle.mjs review",
+    "mkdir -p",
+    "inkling/Inkling-2-Small",
+    "rits/thinkingmachines/Inkling-2-Small",
+    "anthropic/claude-sonnet-5-5",
+    "openai/gpt-6-luna",
+    "google/gemini-4-neon",
+    "gemini-4-neon",
+    "attempt-and-catch",
+    "model-not-found",
     "CLAUDE.md",
     "AGENTS.md",
     "proceed",
@@ -196,6 +234,10 @@ test("plugin.setup registers ok-issue-cycle with valid metadata, workflow invari
   const forbiddenRetiredCouncil = new RegExp(["llm-council", "crossmodel"].join("-"));
   assert.doesNotMatch(skill.content, forbiddenRetiredCouncil);
   assert.doesNotMatch(skill.content, /Never commit[^\r\n]*superpowers/i);
+  assert.doesNotMatch(skill.content, /--hosted/);
+  assert.doesNotMatch(skill.content, /--balanced/);
+  assert.doesNotMatch(skill.content, /--frontier/);
+  assert.doesNotMatch(skill.content, /subagent-driven-development/);
   assert.doesNotMatch(skill.content, /gh issue view <#issue>/);
   assert.match(skill.content, /gh issue view <N>/);
   assert.match(skill.content, /300000/);
@@ -203,7 +245,20 @@ test("plugin.setup registers ok-issue-cycle with valid metadata, workflow invari
   const phase1bSection = skill.content.split("### Phase 1b")[1]?.split("## Phase 2:")[0] ?? "";
   assert.match(phase1bSection, /git commit -s/);
   assert.match(phase1bSection, /Runtime Wiring/);
-  assert.match(phase1bSection, /subagent-driven-development/);
+  assert.match(phase1bSection, /issue-cycle\.mjs plan/);
+  assert.match(phase1bSection, /writing-plans/);
+  assert.match(phase1bSection, /replaces/);
+
+  assert.match(skill.content, /STOP/);
+  assert.match(skill.content, /harness default/);
+  assert.ok(
+    existsSync(join(tmpHome, "config.json")),
+    "setup() should bootstrap config.json under OK_ISSUE_CYCLE_HOME"
+  );
+  assert.match(
+    readFileSync(join(tmpHome, "config.json"), "utf8"),
+    /"\$generatedBy": "ok-issue-cycle@2\.0\.0"/
+  );
 
   // Verify draft.add throwing on a real registered skill logs and resolves cleanly
   const origError = console.error;
