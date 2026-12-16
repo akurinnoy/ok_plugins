@@ -2,6 +2,8 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { ensureConfigFile, resolveDataRoot } from "./lib/config.mjs";
+
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const SKILLS_DIR = join(__dirname, "skills");
 
@@ -197,6 +199,16 @@ async function setup(ctx) {
     });
   } catch (err) {
     console.error(`[ok-pr-review] Failed to transform skills: ${err?.message || err}`);
+  }
+
+  // Best-effort config bootstrap: create the commented template on first
+  // load so the one supported setting is discoverable. Respects
+  // OK_PR_REVIEW_HOME, never overwrites an existing config.json, and must
+  // never break plugin setup.
+  try {
+    ensureConfigFile(resolveDataRoot());
+  } catch {
+    // Bootstrap is best-effort only — swallow unexpected failures.
   }
 }
 

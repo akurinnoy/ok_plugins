@@ -3,7 +3,7 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { loadConfig, resolveDataRoot, resolvePreset } from "../lib/config.mjs";
+import { loadConfig, resetConfigFile, resolveDataRoot, resolvePreset } from "../lib/config.mjs";
 import {
   buildLinkedContext,
   defaultExecFn,
@@ -41,6 +41,7 @@ const KNOWN_SUBCOMMANDS = new Set([
   "submit",
   "learn-repo",
   "presets",
+  "config",
 ]);
 
 const PRESET_SHORTHAND_FLAGS = new Map([
@@ -99,6 +100,7 @@ const USAGE_TEXT = [
   "  submit <pr-ref> <review-id> <mode>    Submit an existing pending GitHub review",
   "  learn-repo <owner/repo | repo-url>    Generate or update repository profile.md",
   "  presets                               List available criticality-tiered EnMaaS presets (offline)",
+  "  config reset                          Back up config.json and regenerate the commented template (offline)",
   "",
   "Preset Options:",
   "  --mix | --hosted | --anthropic | --openai | --google",
@@ -177,7 +179,7 @@ export function parseArgv(rawArgs) {
           positionals.push(token);
         } else {
           throw new CliUsageError(
-            `Unknown subcommand "${token}". Pass --help for usage.`
+            `Unknown subcommand "${token}". Expected one of: run, summary, review, deep-review, impact, draft, comment, post, submit, learn-repo, presets, config reset. Pass --help for usage.`
           );
         }
       } else {
@@ -478,6 +480,10 @@ function formatPresetsMarkdown(config) {
     `- **Comment Budget:** \`${config.commentBudget}\``,
   ];
 
+  if (config.overrides?.length > 0) {
+    lines.push(`- **Overridden by config.json:** ${config.overrides.join(", ")}`);
+  }
+
   const roles = [
     ["deepReview", "deepReview"],
     ["impact", "impact"],
@@ -578,7 +584,7 @@ export async function runCli(argv, deps = {}) {
 
     if (!subcommand) {
       throw new CliUsageError(
-        "Missing subcommand or <pr-ref>. Pass --help for usage."
+        "Missing subcommand or <pr-ref>. Expected one of: run, summary, review, deep-review, impact, draft, comment, post, submit, learn-repo, presets, config reset. Pass --help for usage."
       );
     }
 
@@ -591,6 +597,39 @@ export async function runCli(argv, deps = {}) {
             })()
           : undefined;
 
+    if (subcommand === "config") {
+      if (positionals.length === 0) {
+        throw new CliUsageError(
+          'Missing action for subcommand "config". Expected: config reset.'
+        );
+      }
+      if (positionals.length > 1) {
+        throw new CliUsageError(
+          `Unexpected positional argument "${positionals[1]}" for subcommand "config". Expected: config reset.`
+        );
+      }
+      if (positionals[0] !== "reset") {
+        throw new CliUsageError(
+          `Unknown action "${positionals[0]}" for subcommand "config". Expected: config reset.`
+        );
+      }
+      assertAllowedFlags("config reset", flags, ["data-root"]);
+      const { backedUpTo, configPath } = resetConfigFile(
+        resolveDataRoot(dataRootOverride, env, deps.homeDir)
+      );
+      writeOut(
+        stdout,
+        [
+          "# PR Review Config Reset",
+          "",
+          `- **Backed up to:** ${backedUpTo === null ? "(none)" : `\`${backedUpTo}\``}`,
+          `- **Config file:** \`${configPath}\``,
+          "",
+        ].join("\n")
+      );
+      return 0;
+    }
+
     if (subcommand === "presets") {
       assertAllowedFlags("presets", flags, ["data-root", "json"]);
       assertPositionalCount("presets", positionals, 0, "presets [--json]");
@@ -598,6 +637,7 @@ export async function runCli(argv, deps = {}) {
         dataRoot: dataRootOverride,
         env,
         homeDir: deps.homeDir,
+        stderr,
       });
       if (flags.json) {
         writeOut(
@@ -756,6 +796,7 @@ export async function runCli(argv, deps = {}) {
         dataRoot: dataRootOverride,
         env,
         homeDir: deps.homeDir,
+        stderr,
       });
       const preset = resolvePresetCli(config, flags.preset);
       const profilePath = join(
@@ -849,6 +890,7 @@ export async function runCli(argv, deps = {}) {
       dataRoot: dataRootOverride,
       env,
       homeDir: deps.homeDir,
+      stderr,
     });
     const preset = resolvePresetCli(config, flags.preset);
     const apiKey = requireApiKey(env);
