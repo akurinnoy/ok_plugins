@@ -1,6 +1,6 @@
 # ok-pr-review
 
-A zero-dependency multi-harness PR review plugin (`v2.0.0`) for **Claude Code**, **Codex CLI**, and **OpenCode v2**. Runs a deterministic Node.js ESM pipeline over the **EnMaaS HTTP API** with 5 criticality-tiered presets (`default`/`--mix`, `--hosted`, `--anthropic`, `--openai`, `--google`), pinned 3-way read-only git worktree inspection (`pr`, `base`, `main`), voice-styled comment drafting, two-pass adversarial fact-checking, and human-gated GitHub review posting.
+A zero-dependency multi-harness PR review plugin (`v2.1.0`) for **Claude Code**, **Codex CLI**, and **OpenCode v2**. Runs a deterministic Node.js ESM pipeline over the **EnMaaS HTTP API** with 5 criticality-tiered presets (`default`/`--mix`, `--hosted`, `--anthropic`, `--openai`, `--google`), pinned 3-way read-only git worktree inspection (`pr`, `base`, `main`), voice-styled comment drafting, two-pass adversarial fact-checking, and human-gated GitHub review posting.
 
 ## How It Works
 
@@ -186,28 +186,62 @@ node plugins/ok-pr-review/scripts/pr-review.mjs submit owner/repo#123 987654321 
 
 ## Configuration (`~/.ok-pr-review/config.json`)
 
-Create `${OK_PR_REVIEW_HOME:-~/.ok-pr-review}/config.json` to customize defaults, timeouts, comment budgets, voice profile path, or preset models:
+On first run the plugin writes a commented template to `~/.ok-pr-review/config.json` (resolved from `${OK_PR_REVIEW_HOME:-~/.ok-pr-review}`). The only setting is `defaultPreset` — uncomment its line to pick your default; every active value is your deliberate choice, everything else follows the plugin's built-in defaults.
 
-```json
+```jsonc
+// ok-pr-review configuration.
+// The only setting is the default preset: default (alias --mix) | hosted | anthropic | openai | google.
+// Defaults live in the plugin code. Other keys are ignored with a warning.
+// Regenerate with: node scripts/pr-review.mjs config reset
 {
-  "defaultPreset": "default",
-  "timeoutMs": 600000,
-  "commentBudget": 12,
-  "baseUrl": "https://api.enmaas.devshift.net",
-  "voiceProfilePath": "~/.ok-pr-review/voice-profile.md",
-  "presets": {
-    "hosted": {
-      "synthesis": "inkling-2-small"
-    }
-  }
+  // "defaultPreset": "default",
+  "$generatedBy": "ok-pr-review@2.1.0"
 }
 ```
 
+To change the default preset, uncomment the single `"defaultPreset"` line and set it to `default` (alias `--mix`), `hosted`, `anthropic`, `openai`, or `google`:
+
+```jsonc
+{
+  "defaultPreset": "hosted",
+  "$generatedBy": "ok-pr-review@2.1.0"
+}
+```
+
+- **JSONC tolerance:** `//` line comments are stripped before parsing (string-aware, so `//` inside values like URLs survives). The template as shipped, the uncommented file, and pre-existing plain-JSON files all parse.
+- **`$generatedBy` stamp:** marks the plugin version that wrote the file. It is silently ignored by the loader, but when its version differs from the running plugin's, a one-line stderr note points at `config reset`.
+- **Override visibility:** when `config.json` sets `defaultPreset`, `pr-review.mjs presets` prints an extra line: `- **Overridden by config.json:** defaultPreset`.
+
+### Removed keys (`v2.1.0` breaking change)
+
+The config schema was reduced to the single `defaultPreset` key. Keys honored by `2.0.0` no longer take effect: each one emits a one-line stderr warning with its replacement hint and is then ignored, and the built-in defaults apply.
+
+| Removed key | Use instead |
+|---|---|
+| `presets` | `--preset <name>` per run; model-lineup changes belong in a plugin PR |
+| `timeoutMs` | `--timeout-ms` flag |
+| `commentBudget` | `--budget` flag |
+| `baseUrl` | `ENMAAS_BASE_URL` environment variable |
+| `voiceProfilePath` | `OK_PR_REVIEW_VOICE_PROFILE` environment variable (see lookup order below) |
+
+Any other unknown key warns and is ignored the same way — the loader never throws on unknown keys. Strict validation remains only for an unknown `defaultPreset` value and malformed JSON.
+
+### `config reset`
+
+```bash
+# Back up the existing config.json to config.json.bak-<YYYYMMDD> (UTC date;
+# -2, -3, ... suffixes on same-day collisions), then write the fresh
+# template. Runs offline; never deletes the backup.
+node plugins/ok-pr-review/scripts/pr-review.mjs config reset
+node plugins/ok-pr-review/scripts/pr-review.mjs config reset --data-root /custom/dir
+```
+
+There is no automatic migration between plugin versions — reset, then diff against the `.bak` file by hand.
+
 **Voice profile lookup order (optional, read-only):**
 1. `OK_PR_REVIEW_VOICE_PROFILE` environment variable
-2. `voiceProfilePath` in `config.json`
-3. `${OK_PR_REVIEW_HOME:-~/.ok-pr-review}/voice-profile.md`
-4. `~/.claude/voice/profile.md` (automatic read-only `my-voice` fallback when present)
+2. `${OK_PR_REVIEW_HOME:-~/.ok-pr-review}/voice-profile.md`
+3. `~/.claude/voice/profile.md` (automatic read-only `my-voice` fallback when present)
 
 ## Artifact Storage
 
@@ -237,8 +271,8 @@ All review artifacts and cached worktrees are stored under `${OK_PR_REVIEW_HOME:
 
 ```text
 plugins/ok-pr-review/
-├── .claude-plugin/plugin.json         # Claude Code manifest (v2.0.0)
-├── .codex-plugin/plugin.json          # Codex CLI manifest (v2.0.0)
+├── .claude-plugin/plugin.json         # Claude Code manifest (v2.1.0)
+├── .codex-plugin/plugin.json          # Codex CLI manifest (v2.1.0)
 ├── package.json                       # OpenCode v2 ESM package manifest (zero dependencies)
 ├── index.js                           # OpenCode v2 skill registration via ctx.skill.transform
 ├── skills/
