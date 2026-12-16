@@ -69,8 +69,8 @@ function extractFunction(source, name) {
 
 const PER_PLUGIN_TOKENS = {
   "ok-council": ["OK_COUNCIL_HOME", ".ok-council"],
-  "ok-pr-review": ["OK_PR_REVIEW_HOME", ".ok-pr-review"],
-  "ok-issue-cycle": ["OK_ISSUE_CYCLE_HOME", ".ok-issue-cycle"],
+  "ok-pr-review": ["OK_PR_REVIEW_HOME", "ok-pr-review"],
+  "ok-issue-cycle": ["OK_ISSUE_CYCLE_HOME", "ok-issue-cycle"],
 };
 
 function normalizePerPlugin(text, plugin) {
@@ -97,7 +97,7 @@ const PARITY_GROUPS = [
     name: "config.mjs data root (pr-review, issue-cycle)",
     file: "config.mjs",
     plugins: ["ok-pr-review", "ok-issue-cycle"],
-    functions: ["resolveDataRoot"],
+    functions: ["resolveDataRoot", "resolveHomeDir", "expandHome"],
     normalize: normalizePerPlugin,
   },
   {

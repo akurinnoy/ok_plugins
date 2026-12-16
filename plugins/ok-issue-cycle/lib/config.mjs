@@ -260,7 +260,13 @@ export function resolveDataRoot(overrideDir, env = process.env, homeDir) {
   ) {
     return expandHome(env.OK_ISSUE_CYCLE_HOME.trim(), home);
   }
-  return join(home, ".ok-issue-cycle");
+  if (
+    typeof env?.OK_PLUGINS_HOME === "string" &&
+    env.OK_PLUGINS_HOME.trim().length > 0
+  ) {
+    return join(expandHome(env.OK_PLUGINS_HOME.trim(), home), "ok-issue-cycle");
+  }
+  return join(home, ".ok-plugins", "ok-issue-cycle");
 }
 
 export function loadConfig(opts = {}) {

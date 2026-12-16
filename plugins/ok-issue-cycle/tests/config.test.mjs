@@ -296,18 +296,38 @@ test("resetConfigFile backs up with collision suffixes and throws if rewrite fai
   }
 });
 
-test("resolveDataRoot uses override, environment, then the issue-cycle home", () => {
+test("resolveDataRoot: overrideDir > OK_ISSUE_CYCLE_HOME > OK_PLUGINS_HOME > ~/.ok-plugins/ok-issue-cycle", () => {
   assert.equal(
-    resolveDataRoot("/override", { OK_ISSUE_CYCLE_HOME: "/env" }, "/home/user"),
+    resolveDataRoot("/override", { OK_ISSUE_CYCLE_HOME: "/env", OK_PLUGINS_HOME: "/shared" }, "/home/user"),
     "/override"
+  );
+  assert.equal(
+    resolveDataRoot(undefined, { OK_ISSUE_CYCLE_HOME: "/env", OK_PLUGINS_HOME: "/shared" }, "/home/user"),
+    "/env"
   );
   assert.equal(
     resolveDataRoot(undefined, { OK_ISSUE_CYCLE_HOME: "~/cycle" }, "/home/user"),
     join("/home/user", "cycle")
   );
   assert.equal(
+    resolveDataRoot(undefined, { OK_PLUGINS_HOME: "/shared/root" }, "/home/user"),
+    join("/shared/root", "ok-issue-cycle")
+  );
+  assert.equal(
+    resolveDataRoot(undefined, { OK_PLUGINS_HOME: "~/shared" }, "/home/user"),
+    join("/home/user", "shared", "ok-issue-cycle")
+  );
+  assert.equal(
+    resolveDataRoot(undefined, { OK_PLUGINS_HOME: "~" }, "/home/user"),
+    join("/home/user", "ok-issue-cycle")
+  );
+  assert.equal(
+    resolveDataRoot(undefined, { OK_PLUGINS_HOME: "   " }, "/home/user"),
+    join("/home/user", ".ok-plugins", "ok-issue-cycle")
+  );
+  assert.equal(
     resolveDataRoot(undefined, {}, "/home/user"),
-    join("/home/user", ".ok-issue-cycle")
+    join("/home/user", ".ok-plugins", "ok-issue-cycle")
   );
 });
 

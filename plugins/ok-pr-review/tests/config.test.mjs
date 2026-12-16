@@ -251,26 +251,42 @@ test("BUILTIN_PRESETS matches all 5 criticality-tiered stage mappings and mix al
   }
 });
 
-test("resolveDataRoot prefers overrideDir > env.OK_PR_REVIEW_HOME > join(homeDir, '.ok-pr-review')", () => {
+test("resolveDataRoot: overrideDir > OK_PR_REVIEW_HOME > OK_PLUGINS_HOME > ~/.ok-plugins/ok-pr-review", () => {
   assert.equal(
-    resolveDataRoot("/override/dir", { OK_PR_REVIEW_HOME: "/env/dir" }, "/home/alice"),
+    resolveDataRoot("/override/dir", { OK_PR_REVIEW_HOME: "/env/dir", OK_PLUGINS_HOME: "/shared" }, "/home/alice"),
     "/override/dir"
   );
   assert.equal(
-    resolveDataRoot(undefined, { OK_PR_REVIEW_HOME: "/env/dir" }, "/home/alice"),
+    resolveDataRoot("", { OK_PR_REVIEW_HOME: "/env/dir", OK_PLUGINS_HOME: "/shared" }, "/home/alice"),
     "/env/dir"
   );
   assert.equal(
-    resolveDataRoot("", { OK_PR_REVIEW_HOME: "/env/dir" }, "/home/alice"),
+    resolveDataRoot("~/custom-review", { OK_PR_REVIEW_HOME: "/env/dir" }, "/home/alice"),
+    join("/home/alice", "custom-review")
+  );
+  assert.equal(
+    resolveDataRoot(undefined, { OK_PR_REVIEW_HOME: "/env/dir", OK_PLUGINS_HOME: "/shared" }, "/home/alice"),
     "/env/dir"
+  );
+  assert.equal(
+    resolveDataRoot(undefined, { OK_PLUGINS_HOME: "/shared/root" }, "/home/alice"),
+    join("/shared/root", "ok-pr-review")
+  );
+  assert.equal(
+    resolveDataRoot(undefined, { OK_PLUGINS_HOME: "~/shared" }, "/home/alice"),
+    join("/home/alice", "shared", "ok-pr-review")
+  );
+  assert.equal(
+    resolveDataRoot(undefined, { OK_PLUGINS_HOME: "~" }, "/home/alice"),
+    join("/home/alice", "ok-pr-review")
+  );
+  assert.equal(
+    resolveDataRoot(undefined, { OK_PLUGINS_HOME: "   " }, "/home/alice"),
+    join("/home/alice", ".ok-plugins", "ok-pr-review")
   );
   assert.equal(
     resolveDataRoot(undefined, {}, "/home/alice"),
-    join("/home/alice", ".ok-pr-review")
-  );
-  assert.equal(
-    resolveDataRoot("~/custom-review", {}, "/home/alice"),
-    join("/home/alice", "custom-review")
+    join("/home/alice", ".ok-plugins", "ok-pr-review")
   );
 });
 

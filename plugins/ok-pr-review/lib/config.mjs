@@ -350,7 +350,13 @@ export function resolveDataRoot(overrideDir, env = process.env, homeDir) {
   ) {
     return expandHome(env.OK_PR_REVIEW_HOME.trim(), home);
   }
-  return join(home, ".ok-pr-review");
+  if (
+    typeof env?.OK_PLUGINS_HOME === "string" &&
+    env.OK_PLUGINS_HOME.trim().length > 0
+  ) {
+    return join(expandHome(env.OK_PLUGINS_HOME.trim(), home), "ok-pr-review");
+  }
+  return join(home, ".ok-plugins", "ok-pr-review");
 }
 
 export function resolveVoiceProfilePath(dataRoot, env = process.env, homeDir) {
