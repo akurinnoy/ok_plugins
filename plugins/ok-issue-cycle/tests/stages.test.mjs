@@ -425,6 +425,49 @@ test(
 );
 
 test(
+  "runReviewStage shares one deadline across the first query and the format retry",
+  makeEnv(async (dir) => {
+    const seen = [];
+    let n = 0;
+    const queryFn = async (model, prompt, qopts) => {
+      seen.push(qopts.timeoutMs);
+      n += 1;
+      if (n === 1) {
+        await new Promise((r) => setTimeout(r, 120));
+        return { text: asFence({ ...APPROVE, findings: {} }) };
+      }
+      return { text: asFence(APPROVE) };
+    };
+    const res = await runReviewStage(
+      base(dir, { range: "main..HEAD", queryFn, execFn: gitReturning("d\n+x"), timeoutMs: 1000 })
+    );
+    assert.equal(res.exitCode, 0);
+    assert.equal(seen.length, 2);
+    assert.equal(seen[0], 1000);
+    assert.ok(seen[1] <= 880, `retry timeout ${seen[1]} should be reduced by elapsed time`);
+    assert.ok(seen[1] > 0);
+  })
+);
+
+test(
+  "runReviewStage exits 3 without a retry when the first query consumed the whole budget",
+  makeEnv(async (dir) => {
+    let n = 0;
+    const queryFn = async () => {
+      n += 1;
+      await new Promise((r) => setTimeout(r, 60));
+      return { text: asFence({ ...APPROVE, findings: {} }) };
+    };
+    const res = await runReviewStage(
+      base(dir, { range: "main..HEAD", queryFn, execFn: gitReturning("d\n+x"), timeoutMs: 30 })
+    );
+    assert.equal(res.exitCode, 3);
+    assert.match(res.output, /timed out/);
+    assert.equal(n, 1);
+  })
+);
+
+test(
   "runReviewStage exits 2 on an empty diff and on a failing git diff",
   makeEnv(async (dir) => {
     const { queryFn, calls } = scripted([asFence(APPROVE)]);

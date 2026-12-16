@@ -315,6 +315,7 @@ export async function runCli(argv, deps = {}) {
               dataRoot: config.dataRoot,
               baseUrl: config.baseUrl,
               timeoutMs: config.timeoutMs,
+              overrides: config.overrides,
               presets: BUILTIN_PRESETS,
             },
             null,

@@ -262,6 +262,18 @@ test("plugin.setup registers ok-issue-cycle with valid metadata, workflow invari
   assert.match(phase4Section, /once per affected worktree/);
   assert.match(phase4Section, /every affected worktree/);
   assert.match(phase4Section, /--repo <worktree-path> --range <per-worktree-range>/);
+  assert.match(phase4Section, /task-<K>\.md/);
+  assert.match(phase4Section, /--task "\$\(cat <run-dir>\/task-<K>\.md\)"/);
+  assert.match(phase4Section, /uncommitted changes \(with or without new commits\)/);
+  assert.match(phase4Section, /branch-point commit/);
+  const phase0Section = skill.content.split("## Phase 0:")[1]?.split("## Phase 1:")[0] ?? "";
+  assert.match(phase0Section, /STOP[^\n]*Unknown preset|Unknown preset[^\n]*STOP/);
+  assert.match(phase0Section, /removed 1\.0\.0 standalone preset flags/);
+  assert.match(phase0Section, /--council-preset <name>/);
+  assert.match(skill.content, /treat as `3`/);
+  assert.match(skill.content, /`124`/);
+  assert.match(skill.content, /council\.mjs run --preset <council-preset>/);
+  assert.doesNotMatch(skill.content, /committed spec; no/);
   assert.match(skill.content, /provably precede execution/);
   assert.match(skill.content, /never blind-retry/i);
   assert.doesNotMatch(skill.content, /retry once, then report/);

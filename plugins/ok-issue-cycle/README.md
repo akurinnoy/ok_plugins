@@ -126,7 +126,7 @@ node plugins/ok-issue-cycle/scripts/issue-cycle.mjs review --repo <path> --range
 
 | Subcommand | What it does |
 |---|---|
-| `presets` | Prints the preset table (roles, wire IDs, protocols, effort), the default preset, the data root, and an `Overridden by config.json` line when `defaultPreset` is set. `--json` prints the same data as JSON. |
+| `presets` | Prints the preset table (roles, wire IDs, protocols, effort), the default preset, the data root, and an `Overridden by config.json` line when `defaultPreset` is set. `--json` prints the same fields as JSON (`defaultPreset`, `dataRoot`, `baseUrl`, `timeoutMs`, `overrides`, `presets`). |
 | `config reset` | Backs up the existing `config.json` to `config.json.bak-<YYYYMMDD>` and writes a fresh template. |
 | `spec` | `planner` model, read-only repo access. Inputs: issue JSON (`--issue`) and the council verdict markdown (`--verdict`). Writes the design spec to `--out` and echoes it to stdout. |
 | `plan` | `planner` model, read-only repo access. Exactly one of `--spec` (approved design spec) or `--issue` (issue JSON, for `simple` / `--skip-design` runs). Writes a task-by-task TDD plan (`### Task N`, `- [ ]` checkboxes, failing-test-first and `git commit -s` steps) to `--out` and echoes it to stdout. |

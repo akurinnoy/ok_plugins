@@ -303,11 +303,12 @@ export function createRepoJail(repoPath, opts = {}) {
     }
     entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     for (const entry of entries) {
+      if (SKIPPED_DIRS.has(entry.name)) {
+        continue;
+      }
       const full = resolve(dir, entry.name);
       if (entry.isDirectory()) {
-        if (!SKIPPED_DIRS.has(entry.name)) {
-          yield* iterFiles(full, stats);
-        }
+        yield* iterFiles(full, stats);
       } else if (entry.isFile()) {
         yield { full, rel: relative(realRoot, full).split(sep).join("/") };
       }

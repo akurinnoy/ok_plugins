@@ -22,7 +22,7 @@ Automates the full GitHub issue-to-PR cycle across **Claude Code**, **Codex CLI*
   - `--chairman <model-name|rotate>`
   - `--no-review`
 
-Preset names appear **without dashes** everywhere in this skill; the old standalone preset flags no longer exist.
+Preset names appear **without dashes** everywhere in this skill; the removed 1.0.0 standalone preset flags no longer exist.
 
 ## Prerequisites & Harness Mechanics
 
@@ -43,7 +43,7 @@ Before starting, verify required skills are installed in the active harness. If 
 
 No Superpowers skill other than `brainstorming` is invoked by this skill: planning and execution are driven by the plugin's own CLI and the loop in Phase 4.
 
-**Locating the CLI:** `<plugin-root>` is two directories above this file (`<plugin-root>/skills/ok-issue-cycle/SKILL.md`). Every stage command below is `node <plugin-root>/scripts/issue-cycle.mjs <subcommand> ...` (quote the path if it contains spaces). Stage commands exit `0` success / approve, `1` changes-requested (`review` only), `2` usage error (fix the invocation), `3` runtime failure (missing key, EnMaaS error, timeout, invalid model output) — never treat `3` as approval.
+**Locating the CLI:** `<plugin-root>` is two directories above this file (`<plugin-root>/skills/ok-issue-cycle/SKILL.md`). Every stage command below is `node <plugin-root>/scripts/issue-cycle.mjs <subcommand> ...` (quote the path if it contains spaces). Stage commands exit `0` success / approve, `1` changes-requested (`review` only), `2` usage error (fix the invocation), `3` runtime failure (missing key, EnMaaS error, timeout, invalid model output) — never treat `3` as approval. Any other exit status (e.g. `124` from `timeout`) is a runtime failure — treat as `3`. `--timeout-ms` bounds the whole stage run (the format retry shares the same deadline).
 
 **Cross-harness tool conventions:**
 - **Skill invocation:** Use `Skill({ skill: "<name>", args: "..." })` in Claude Code, `skill({ id: "<bare-name>" })` in OpenCode v2 (carrying arguments in task context), or load/follow the installed `SKILL.md` in Codex CLI.
@@ -73,12 +73,12 @@ Other dispatch errors are not model-not-found and must not trigger the fallback.
 
 ## Phase 0: Fetch Issue, Worktree & Complexity Triage
 
-1. Parse arguments: normalize `<#issue>` or `<owner/repo#issue>` into bare numeric `<N>` (stripping any leading `#`, which shells treat as a comment or glob) and optional `<owner/repo>`, plus `--repo`, `--preset <name>` (note whether it was **explicit**), routing overrides (`--council`, `--no-council` / `--brainstorm`, `--skip-design`), and council flags (`--council-preset`, `--chairman`, `--no-review`).
+1. Parse arguments: normalize `<#issue>` or `<owner/repo#issue>` into bare numeric `<N>` (stripping any leading `#`, which shells treat as a comment or glob) and optional `<owner/repo>`, plus `--repo`, `--preset <name>` (note whether it was **explicit**), routing overrides (`--council`, `--no-council` / `--brainstorm`, `--skip-design`), and council flags (`--council-preset`, `--chairman`, `--no-review`). If the user passes any of the removed 1.0.0 standalone preset flags (the dashed preset-name flags from version 1.0.0), **STOP** immediately and name the replacements: `--preset <name>` for the cycle's own preset, `--council-preset <name>` for the council's preset. Never run with a silently ignored flag.
 2. Resolve the preset once for the announcement (offline, no API key needed):
    ```bash
    timeout 30 node <plugin-root>/scripts/issue-cycle.mjs presets
    ```
-   Read the active default preset, the `Data Root` (`<data-root>`, default `${OK_ISSUE_CYCLE_HOME:-~/.ok-issue-cycle}`), and any `Overridden by config.json` line. The active preset is `--preset` if given, else the printed default. An unknown `--preset` name makes the stage commands fail with `Unknown preset` — surface that and stop.
+   Read the active default preset, the `Data Root` (`<data-root>`, default `${OK_ISSUE_CYCLE_HOME:-~/.ok-issue-cycle}`), and any `Overridden by config.json` line. The active preset is `--preset` if given, else the printed default. If `--preset` was given and its name is not one of the preset names the `presets` command printed, **STOP** immediately with `Unknown preset "<name>"` and list the printed names — before any council run, brainstorming, or stage command.
 3. Fetch the issue (`timeout 30`; `dangerouslyDisableSandbox: true` in Claude Code):
    ```bash
    timeout 30 gh issue view <N> --json number,title,body,labels
@@ -120,7 +120,7 @@ Choose the council's preset with this routing rule:
 - Else, the active preset is `hosted` → run the council with its `hosted` preset.
 - Else (`anthropic`, `openai`, `google`) → run the council with its **default** preset and print one note: `Council runs its default preset: the "<name>" preset has no council equivalent (a single-vendor council would defeat cross-family deliberation).`
 
-Invoke the `ok-council` skill with that council preset, forwarding `--chairman` and `--no-review` unchanged when given.
+Invoke the `ok-council` skill and hand it the chosen council preset by name as its own preset selection (council's CLI form is `council.mjs run --preset <council-preset>`), forwarding `--chairman` and `--no-review` unchanged when given.
 
 Present the council verdict to the user, and save the presented verdict text (captured from your own context — never read from ok-council's private storage layout) as `<run-dir>/verdict.md`.
 
@@ -184,16 +184,17 @@ This skill runs its own implementer → review → fix loop; no other skill is i
 A task may touch more than one repository or worktree (the primary worktree plus any secondary-repo worktrees created for this issue). Each task is reviewed per worktree.
 
 For each task:
-1. **Record the bases:** for every worktree in play for this issue (the primary one and each secondary-repo worktree), run `timeout 30 git rev-parse HEAD` → `<base>` keyed by worktree path.
+1. **Record the bases:** for every worktree in play for this issue (the primary one and each secondary-repo worktree), run `timeout 30 git rev-parse HEAD` → `<base>` keyed by worktree path. A worktree created during the task uses its branch-point commit as `<base>`.
 2. **Dispatch an implementer subagent** with `model` per the Implementer Dispatch Table lookup rule (apply the attempt-and-catch fallback rule only on a model-not-found failure). The prompt contains the full task text from the plan, the path of every worktree the task may touch, the relevant `CLAUDE.md` / `AGENTS.md` rules, and this TDD discipline verbatim:
    > "Strict TDD: (1) write the failing test first; (2) run it and confirm it fails for the expected reason; (3) write the minimal code to make it pass; (4) run the tests and confirm they pass; (5) commit with `git commit -s`. Never add tests after the implementation. Wrap every shell command in `timeout <seconds>`. Do not push. Report the commit SHAs (per worktree) and test output."
-3. **Determine the affected worktrees:** after the subagent finishes, check every worktree in play: `timeout 30 git rev-parse HEAD` → `<head>` and `timeout 30 git status --porcelain`. A worktree is *affected* if its `<head>` differs from its `<base>` or it has uncommitted changes. Per-worktree range: `<base>..<head>`.
+3. **Determine the affected worktrees:** after the subagent finishes, check every worktree in play: `timeout 30 git rev-parse HEAD` → `<head>` and `timeout 30 git status --porcelain`. A worktree is *affected* if its `<head>` differs from its `<base>` or it has uncommitted changes (with or without new commits). Per-worktree range: `<base>..<head>`.
    - No affected worktree (no new commits and no changes anywhere): the implementer did not deliver. Apply the retry rule from the dispatch section (inspect first; never blind-retry), then report to the user.
-   - An affected worktree with uncommitted changes and no commit: the implementer broke the commit rule — have a fix subagent commit them with `git commit -s` (or ask the user) before reviewing, then recompute that worktree's `<head>`.
-4. **Review** each affected worktree with the `reviewer` model — run the `review` stage once per affected worktree:
+   - An affected worktree with uncommitted changes (with or without new commits): the implementer broke the commit rule — have a fix subagent commit them with `git commit -s` (or ask the user) before reviewing, then recompute that worktree's `<head>`, so every range covers all of the work.
+4. **Review** each affected worktree with the `reviewer` model. First write the task's FULL text from the plan (title, every checkbox step, and the Files/Interfaces details) to `<run-dir>/task-<K>.md` (`<K>` = the task number; a run-dir write the orchestrator makes itself). Then run the `review` stage once per affected worktree:
    ```bash
-   timeout 900 node <plugin-root>/scripts/issue-cycle.mjs review --repo <worktree-path> --range <per-worktree-range> --task "<task title and goal from the plan>" [--preset <name>]
+   timeout 900 node <plugin-root>/scripts/issue-cycle.mjs review --repo <worktree-path> --range <per-worktree-range> --task "$(cat <run-dir>/task-<K>.md)" [--preset <name>]
    ```
+   Pass the task through `$(cat ...)` rather than typing it inline: plan titles contain backticks, which the shell would run as commands inside double quotes, whereas command-substitution output is not re-evaluated.
    Each verdict JSON arrives on stdout. Exit `0` → that worktree is approved. Exit `1` → changes requested (step 5). Exit `2` → fix the invocation. Exit `3` → report the runtime failure to the user; never treat it as approval. The task passes review only when every affected worktree's review approves; move to the next task only then.
 5. **Fix once:** for each worktree whose review returned `1`, dispatch a fix subagent (same `model` rule) with that worktree's `findings` and `summary`, the original task text, and the TDD discipline above; it commits its fix with `git commit -s`. Then re-run the review for that worktree over `<base>..<new-head>`. If any second review still returns `1`, stop the loop and present the remaining findings to the user instead of iterating further.
 6. Every commit in the loop is signed off (`git commit -s`); the loop commits per task, so each task ends with its own commit(s) before the next one starts.
@@ -279,7 +280,7 @@ Run `timeout 60 gh pr create` (with `dangerouslyDisableSandbox: true` in Claude 
 
 - Follow user-level `CLAUDE.md` / `AGENTS.md` rules throughout: DCO sign-off (`git commit -s`), never pushing to `main`, separate exact `push` and `create` approvals, `timeout` wrappers on shell commands, and stopping to answer user questions without acting until instructed.
 - **Issue Scope Completeness:** Do not claim an issue is ready to close if delivered code still requires follow-up wiring to function end-to-end.
-- **Orchestrator discipline:** Delegate implementation file writes and edits to subagents rather than making them directly in the orchestrator context (when the harness supports subagents). Exceptions: files written by the `spec` / `plan` stage CLIs (`--out`) and the run-dir intermediates (`issue.json`, `verdict.md`).
+- **Orchestrator discipline:** Delegate implementation file writes and edits to subagents rather than making them directly in the orchestrator context (when the harness supports subagents). Exceptions: files written by the `spec` / `plan` stage CLIs (`--out`) and the run-dir intermediates (`issue.json`, `verdict.md`, `task-<K>.md`).
 - **Stage CLIs write only `--out` and never create parent directories:** always `mkdir -p` the target directory first (spec, plan, and run-dir).
 - **Preset fidelity:** never substitute a different model silently — see the fallback rule in the Implementer Dispatch Table.
 
@@ -316,8 +317,8 @@ Enforced at three levels: **Plan** (explicit RED-GREEN-COMMIT steps), **Task Rev
 | verdict.md saved  |         |  (lead-driven)    |                   |
 +---------+---------+         +---------+---------+                   |
           | GATE 1 ("proceed")          | GATE 1 (built-in)           |
-          v                             | (committed spec; no         |
-+-------------------+                   |  chaining to a planner)     |
+          v                             | (spec path; commit only if  |
++-------------------+                   |  not gitignored; no chain)  |
 | Phase 2: Spec     |                   |                             |
 | (spec stage CLI,  |                   |                             |
 |  planner model)   |                   |                             |

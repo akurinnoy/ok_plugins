@@ -170,6 +170,22 @@ test(
   })
 );
 
+test(
+  "a .git regular file (linked worktree) is skipped: no search incompleteness and not listed",
+  withRepo(async (root) => {
+    writeFileSync(join(root, ".git"), "gitdir: /elsewhere/.git/worktrees/x\n");
+    const jail = createRepoJail(root);
+    const found = await jail.execute("search_code", { pattern: "needle" });
+    assert.match(found, /README\.md:2:/);
+    assert.doesNotMatch(found, /search incomplete/);
+    const none = await jail.execute("search_code", { pattern: "gitdir" });
+    assert.equal(none, "No matches found.");
+    const listed = await jail.execute("list_files", {});
+    assert.doesNotMatch(listed, /(^|\n)\.git(\n|$)/);
+    assert.match(listed, /README\.md/);
+  })
+);
+
 test("normalizeBaseUrl strips trailing slashes and /v1", () => {
   assert.equal(normalizeBaseUrl("https://x.example/v1/"), "https://x.example");
   assert.equal(normalizeBaseUrl("https://x.example///"), "https://x.example");

@@ -181,7 +181,8 @@ function textOf(result) {
 }
 
 // Query once with tools; if validation fails, re-prompt once without tools using
-// the format-fix prompt. Throws StageExit(3) with both raw outputs when the retry
+// the format-fix prompt. Both calls share one deadline (timeoutMs bounds the whole
+// stage; the retry gets the remaining budget). Throws StageExit(3) with both raw outputs when the retry
 // also fails.
 async function queryValidated({
   stage,
@@ -192,9 +193,22 @@ async function queryValidated({
   retryPromptFor,
   validate,
 }) {
+  const budgetMs = queryOpts.noTools.timeoutMs;
+  const deadline = Number.isFinite(budgetMs) ? Date.now() + budgetMs : null;
   const call = async (p, o) => {
+    let callOpts = o;
+    if (deadline !== null) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        throw new StageExit(
+          3,
+          `${stage} stage failed: timed out after ${budgetMs}ms`
+        );
+      }
+      callOpts = { ...o, timeoutMs: remaining };
+    }
     try {
-      return textOf(await queryFn(model, p, o));
+      return textOf(await queryFn(model, p, callOpts));
     } catch (err) {
       throw new StageExit(
         3,
