@@ -2,6 +2,8 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { ensureConfigFile, resolveDataRoot } from "./lib/config.mjs";
+
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const SKILLS_DIR = join(__dirname, "skills");
 
@@ -173,6 +175,16 @@ export function loadSkills(skillsDir = SKILLS_DIR) {
 async function setup(ctx) {
   if (!ctx || !ctx.skill || typeof ctx.skill.transform !== "function") {
     return;
+  }
+
+  // Best-effort config bootstrap: create the commented template on first
+  // load so the one supported setting is discoverable. Respects
+  // OK_ISSUE_CYCLE_HOME, never overwrites an existing config.json, and must
+  // never break plugin setup.
+  try {
+    ensureConfigFile(resolveDataRoot());
+  } catch {
+    // Bootstrap is best-effort only — swallow unexpected failures.
   }
 
   let skills;
