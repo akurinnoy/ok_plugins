@@ -1,10 +1,20 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import plugin, { parseSkillMarkdown } from "../index.js";
+import { CONFIG_TEMPLATE } from "../lib/config.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PLUGIN_ROOT = resolve(__dirname, "..");
@@ -151,6 +161,52 @@ test("plugin.setup fails gracefully when ctx lacks skill.transform or draft.add 
     assert.equal(loggedErrors.length, 2);
   } finally {
     console.error = origError;
+  }
+});
+
+test("setup() bootstraps a stamped config template under OK_COUNCIL_HOME and never overwrites a hand-edited config", async () => {
+  const tmpHome = mkdtempSync(join(tmpdir(), "ok-council-setup-bootstrap-"));
+  const previousHome = process.env.OK_COUNCIL_HOME;
+  process.env.OK_COUNCIL_HOME = tmpHome;
+
+  const mockCtx = {
+    skill: {
+      async transform(fn) {
+        fn({
+          add() {},
+        });
+      },
+    },
+  };
+
+  try {
+    await plugin.setup(mockCtx);
+
+    const configPath = join(tmpHome, "config.json");
+    assert.equal(
+      existsSync(configPath),
+      true,
+      "Expected setup() to bootstrap config.json under OK_COUNCIL_HOME"
+    );
+    const bootstrapped = readFileSync(configPath, "utf8");
+    assert.ok(
+      bootstrapped.includes("$generatedBy"),
+      "Expected the bootstrapped config to carry the $generatedBy stamp"
+    );
+    assert.equal(bootstrapped, CONFIG_TEMPLATE);
+
+    // A hand-edited config must survive a second setup() call byte-identically.
+    const handEdited = '{ "defaultPreset": "frontier" }\n';
+    writeFileSync(configPath, handEdited, "utf8");
+    await plugin.setup(mockCtx);
+    assert.equal(readFileSync(configPath, "utf8"), handEdited);
+  } finally {
+    if (previousHome === undefined) {
+      delete process.env.OK_COUNCIL_HOME;
+    } else {
+      process.env.OK_COUNCIL_HOME = previousHome;
+    }
+    rmSync(tmpHome, { recursive: true, force: true });
   }
 });
 

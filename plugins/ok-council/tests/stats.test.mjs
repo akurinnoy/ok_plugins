@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { spawnSync, spawn } from "node:child_process";
 import { createServer } from "node:http";
 import {
+  chmodSync,
   existsSync,
   mkdtempSync,
   readFileSync,
@@ -13,7 +14,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { loadConfig } from "../lib/config.mjs";
+import { CONFIG_TEMPLATE, loadConfig } from "../lib/config.mjs";
 import { saveCouncilRun } from "../lib/storage.mjs";
 import {
   computeStats,
@@ -795,6 +796,179 @@ test("council.mjs CLI: presets, offline stats, missing ENMAAS_API_KEY exit code 
       assert.ok(stdinRun.stdout.startsWith("# Council Verdict"));
     } finally {
       await new Promise((r) => server.close(r));
+    }
+  } finally {
+    rmSync(dataRoot, { recursive: true, force: true });
+  }
+});
+
+test("council.mjs CLI: config reset backs up and regenerates config.json offline; presets highlights config overrides", () => {
+  const dataRoot = mkdtempSync(join(tmpdir(), "ok-council-config-reset-"));
+  try {
+    const envWithoutKey = {
+      ...process.env,
+      OK_COUNCIL_HOME: dataRoot,
+    };
+    delete envWithoutKey.ENMAAS_API_KEY;
+
+    const configPath = join(dataRoot, "config.json");
+    // resetConfigFile stamps backups with the UTC date (toISOString), never local time.
+    const todayStamp = new Date()
+      .toISOString()
+      .slice(0, 10)
+      .replaceAll("-", "");
+
+    // 1. Pre-seeded config.json is backed up intact and replaced by the template
+    writeFileSync(configPath, JSON.stringify({ defaultPreset: "hosted" }), "utf8");
+    const resetRun = spawnSync(
+      process.execPath,
+      [CLI_PATH, "config", "reset", "--data-root", dataRoot],
+      { env: envWithoutKey, encoding: "utf8" }
+    );
+    assert.equal(resetRun.status, 0, `stderr: ${resetRun.stderr}`);
+    assert.match(resetRun.stdout, /# Council Config Reset/);
+    assert.match(resetRun.stdout, /- \*\*Backed up to:\*\*/);
+    assert.match(resetRun.stdout, /- \*\*Config file:\*\*/);
+    assert.ok(
+      resetRun.stdout.includes(configPath),
+      "stdout must mention the config file path"
+    );
+
+    const backupPath = `${configPath}.bak-${todayStamp}`;
+    assert.equal(existsSync(backupPath), true, `Expected UTC-dated backup at ${backupPath}`);
+    assert.equal(
+      readFileSync(backupPath, "utf8"),
+      JSON.stringify({ defaultPreset: "hosted" }),
+      "Backup must keep the previous config content intact"
+    );
+    assert.equal(readFileSync(configPath, "utf8"), CONFIG_TEMPLATE);
+    assert.ok(
+      resetRun.stdout.includes(backupPath),
+      "stdout must mention the backup path"
+    );
+
+    // 2. Second same-day reset (resolved via OK_COUNCIL_HOME) collides → -2 suffix
+    const resetRun2 = spawnSync(process.execPath, [CLI_PATH, "config", "reset"], {
+      env: envWithoutKey,
+      encoding: "utf8",
+    });
+    assert.equal(resetRun2.status, 0, `stderr: ${resetRun2.stderr}`);
+    const backupPath2 = `${configPath}.bak-${todayStamp}-2`;
+    assert.equal(
+      existsSync(backupPath2),
+      true,
+      `Expected collision-suffixed backup at ${backupPath2}`
+    );
+    assert.equal(readFileSync(backupPath2, "utf8"), CONFIG_TEMPLATE);
+    assert.equal(readFileSync(configPath, "utf8"), CONFIG_TEMPLATE);
+
+    // 3. Fresh data root: nothing to back up → (none), template written
+    const freshRoot = mkdtempSync(join(tmpdir(), "ok-council-reset-fresh-"));
+    try {
+      const freshRun = spawnSync(
+        process.execPath,
+        [CLI_PATH, "config", "reset", "--data-root", freshRoot],
+        { env: envWithoutKey, encoding: "utf8" }
+      );
+      assert.equal(freshRun.status, 0, `stderr: ${freshRun.stderr}`);
+      assert.match(freshRun.stdout, /# Council Config Reset/);
+      assert.match(freshRun.stdout, /- \*\*Backed up to:\*\* \(none\)/);
+      assert.equal(readFileSync(join(freshRoot, "config.json"), "utf8"), CONFIG_TEMPLATE);
+
+      // 4. presets omits the overrides line when config.json sets nothing
+      const presetsNoOverride = spawnSync(
+        process.execPath,
+        [CLI_PATH, "presets", "--data-root", freshRoot],
+        { env: envWithoutKey, encoding: "utf8" }
+      );
+      assert.equal(presetsNoOverride.status, 0, `stderr: ${presetsNoOverride.stderr}`);
+      assert.doesNotMatch(presetsNoOverride.stdout, /Overridden by config\.json/);
+    } finally {
+      rmSync(freshRoot, { recursive: true, force: true });
+    }
+
+    // 5. `config` alone and `config bogus` are usage errors (exit 2)
+    const configAlone = spawnSync(process.execPath, [CLI_PATH, "config"], {
+      env: envWithoutKey,
+      encoding: "utf8",
+    });
+    assert.equal(configAlone.status, 2);
+    assert.match(configAlone.stderr, /config reset/);
+
+    const configBogus = spawnSync(process.execPath, [CLI_PATH, "config", "bogus"], {
+      env: envWithoutKey,
+      encoding: "utf8",
+    });
+    assert.equal(configBogus.status, 2);
+    assert.match(configBogus.stderr, /config reset/);
+
+    // 6. --help and the unknown-subcommand error mention `config reset`
+    const helpRun = spawnSync(process.execPath, [CLI_PATH, "--help"], {
+      env: envWithoutKey,
+      encoding: "utf8",
+    });
+    assert.equal(helpRun.status, 0);
+    assert.match(helpRun.stdout, /config reset/);
+
+    const unknownRun = spawnSync(
+      process.execPath,
+      [CLI_PATH, "definitely-not-a-subcommand", "--data-root", dataRoot],
+      { env: envWithoutKey, encoding: "utf8" }
+    );
+    assert.equal(unknownRun.status, 2);
+    assert.match(unknownRun.stderr, /config reset/);
+
+    // 7. presets highlights config overrides and warns about the unknown key
+    writeFileSync(
+      configPath,
+      JSON.stringify({ defaultPreset: "hosted", bogus: 1 }),
+      "utf8"
+    );
+    const presetsRun = spawnSync(
+      process.execPath,
+      [CLI_PATH, "presets", "--data-root", dataRoot],
+      { env: envWithoutKey, encoding: "utf8" }
+    );
+    assert.equal(presetsRun.status, 0, `stderr: ${presetsRun.stderr}`);
+    const outLines = presetsRun.stdout.split("\n");
+    const timeoutLineIdx = outLines.findIndex((line) =>
+      line.startsWith("- **Default Timeout:**")
+    );
+    assert.ok(timeoutLineIdx !== -1, "Expected a Default Timeout line");
+    assert.equal(
+      outLines[timeoutLineIdx + 1],
+      "- **Overridden by config.json:** defaultPreset",
+      "Overrides line must immediately follow the Default Timeout line"
+    );
+    assert.ok(
+      presetsRun.stderr.includes(
+        '[ok-council] warning: unknown config.json key "bogus" (supported keys: defaultPreset) (ignored)'
+      ),
+      `Expected unknown-key warning on stderr, got: ${presetsRun.stderr}`
+    );
+
+    // 8. Reset failures are not silently ignored (unlike the bootstrap):
+    //    read-only data root → exit 1, original config.json intact
+    const roRoot = mkdtempSync(join(tmpdir(), "ok-council-reset-ro-"));
+    try {
+      const roConfigPath = join(roRoot, "config.json");
+      writeFileSync(roConfigPath, '{ "defaultPreset": "balanced" }\n', "utf8");
+      chmodSync(roRoot, 0o500);
+      const roRun = spawnSync(
+        process.execPath,
+        [CLI_PATH, "config", "reset", "--data-root", roRoot],
+        { env: envWithoutKey, encoding: "utf8" }
+      );
+      assert.equal(roRun.status, 1, `Expected exit 1 on reset failure, stderr: ${roRun.stderr}`);
+      assert.match(roRun.stderr, /\[ok-council\] ERROR/);
+      assert.equal(
+        readFileSync(roConfigPath, "utf8"),
+        '{ "defaultPreset": "balanced" }\n',
+        "Original config must survive a failed reset"
+      );
+    } finally {
+      chmodSync(roRoot, 0o700);
+      rmSync(roRoot, { recursive: true, force: true });
     }
   } finally {
     rmSync(dataRoot, { recursive: true, force: true });
