@@ -78,6 +78,7 @@ test("catalog and presets expose the required frozen role mappings", () => {
       modelId: "claude-opus-5-5",
       provider: "anthropic",
       protocol: "anthropic-messages",
+      effort: "medium",
     },
     "gpt-6-luna": {
       name: "gpt-6-luna",
@@ -91,6 +92,7 @@ test("catalog and presets expose the required frozen role mappings", () => {
       modelId: "gpt-6.2-astra",
       provider: "openai",
       protocol: "openai-responses",
+      effort: "high",
     },
     "gemini-4-neon": {
       name: "gemini-4-neon",
@@ -159,7 +161,7 @@ test("catalog and presets expose the required frozen role mappings", () => {
 });
 
 test("template parses as shipped and with its defaultPreset setting enabled", () => {
-  assert.equal(PLUGIN_VERSION, "2.0.0");
+  assert.equal(PLUGIN_VERSION, "2.0.1");
   assert.equal(DEFAULT_BASE_URL, "https://api.enmaas.devshift.net");
   assert.equal(DEFAULT_TIMEOUT_MS, 600_000);
   assert.equal(
@@ -170,12 +172,12 @@ test("template parses as shipped and with its defaultPreset setting enabled", ()
 // Regenerate with: node scripts/issue-cycle.mjs config reset
 {
   // "defaultPreset": "hosted",
-  "$generatedBy": "ok-issue-cycle@2.0.0"
+  "$generatedBy": "ok-issue-cycle@2.0.1"
 }
 `
   );
   assert.deepEqual(JSON.parse(stripJsoncComments(CONFIG_TEMPLATE)), {
-    $generatedBy: "ok-issue-cycle@2.0.0",
+    $generatedBy: "ok-issue-cycle@2.0.1",
   });
 
   const enabled = CONFIG_TEMPLATE.replace(
@@ -184,7 +186,7 @@ test("template parses as shipped and with its defaultPreset setting enabled", ()
   );
   assert.deepEqual(JSON.parse(stripJsoncComments(enabled)), {
     defaultPreset: "hosted",
-    $generatedBy: "ok-issue-cycle@2.0.0",
+    $generatedBy: "ok-issue-cycle@2.0.1",
   });
 });
 
@@ -343,7 +345,7 @@ test("loadConfig accepts only defaultPreset, honors environment base URL, and no
 
     writeFileSync(
       configPath,
-      JSON.stringify({ $generatedBy: "ok-issue-cycle@2.0.0", $extra: true })
+      JSON.stringify({ $generatedBy: "ok-issue-cycle@2.0.1", $extra: true })
     );
     const clean = captureStderr();
     const defaultConfig = loadConfig({

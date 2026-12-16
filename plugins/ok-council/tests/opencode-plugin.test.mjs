@@ -291,21 +291,21 @@ test("manifests, ok-* skill directories, single-line descriptions, and zero lega
   );
 
   assert.equal(pkg.name, "ok-council");
-  assert.equal(pkg.version, "2.1.0");
+  assert.equal(pkg.version, "2.1.1");
   assert.equal(pkg.type, "module");
   assert.equal(pkg.main, "index.js");
   assert.equal(pkg.dependencies, undefined);
   assert.equal(pkg.devDependencies, undefined);
 
   assert.equal(claudeManifest.name, "ok-council");
-  assert.equal(claudeManifest.version, "2.1.0");
+  assert.equal(claudeManifest.version, "2.1.1");
   assert.ok(
     typeof claudeManifest.description === "string" &&
       claudeManifest.description.length > 10
   );
 
   assert.equal(codexManifest.name, "ok-council");
-  assert.equal(codexManifest.version, "2.1.0");
+  assert.equal(codexManifest.version, "2.1.1");
   assert.equal(codexManifest.skills, "./skills/");
   assert.deepEqual(codexManifest.hooks, {});
 

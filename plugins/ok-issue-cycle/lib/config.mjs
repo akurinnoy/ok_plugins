@@ -8,7 +8,7 @@ import {
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-export const PLUGIN_VERSION = "2.0.0";
+export const PLUGIN_VERSION = "2.0.1";
 
 export const DEFAULT_BASE_URL = "https://api.enmaas.devshift.net";
 export const DEFAULT_TIMEOUT_MS = 600_000;
@@ -53,6 +53,7 @@ export const MODEL_CATALOG = deepFreeze({
     modelId: "claude-opus-5-5",
     provider: "anthropic",
     protocol: "anthropic-messages",
+    effort: "medium",
   },
   "gpt-6-luna": {
     name: "gpt-6-luna",
@@ -66,6 +67,7 @@ export const MODEL_CATALOG = deepFreeze({
     modelId: "gpt-6.2-astra",
     provider: "openai",
     protocol: "openai-responses",
+    effort: "high",
   },
   "gemini-4-neon": {
     name: "gemini-4-neon",
@@ -90,6 +92,9 @@ function cloneModelSpec(model) {
   };
   if (model.effort !== undefined) {
     copy.effort = model.effort;
+  }
+  if (model.timeoutMs !== undefined) {
+    copy.timeoutMs = model.timeoutMs;
   }
   return copy;
 }
