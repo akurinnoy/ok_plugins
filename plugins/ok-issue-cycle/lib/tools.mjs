@@ -1,12 +1,22 @@
-import { readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import {
+  closeSync,
+  constants as fsConstants,
+  fstatSync,
+  openSync,
+  readSync,
+  readdirSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
 import { relative, resolve, sep } from "node:path";
+import { StringDecoder } from "node:string_decoder";
 
 const MAX_READ_CHARS = 200_000;
 const MAX_SEARCH_RESULTS = 50;
 const MAX_LIST_ENTRIES = 1000;
-const MAX_SEARCH_FILE_BYTES = 1_000_000;
+const MAX_SEARCH_SCAN_LINE_CHARS = 1_000_000;
 const MAX_SEARCH_LINE_CHARS = 500;
-const MAX_WALKED_FILES = 20_000;
+const CHUNK_BYTES = 64 * 1024;
 const SKIPPED_DIRS = new Set([".git", "node_modules"]);
 const ESCAPE_MESSAGE = "Path escapes repo root";
 
@@ -38,7 +48,7 @@ const TOOL_DEFINITIONS = [
   {
     name: "search_code",
     description:
-      "Search repository files for a literal substring (case-sensitive). Returns up to 50 path:line:content matches.",
+      "Search repository files for a literal substring (case-sensitive). Returns up to 50 path:line:content matches. Binary files, .git and node_modules are skipped; the result says so when the scan was incomplete.",
     input_schema: {
       type: "object",
       additionalProperties: false,
@@ -74,6 +84,13 @@ const TOOL_DEFINITIONS = [
   },
 ];
 
+class BinaryFileError extends Error {
+  constructor(label) {
+    super(`Binary file cannot be read as text: ${label}`);
+    this.name = "BinaryFileError";
+  }
+}
+
 function isPlainObject(value) {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
@@ -92,29 +109,105 @@ function positiveInteger(value, name) {
   return value;
 }
 
-function isBinary(buf) {
-  return buf.includes(0);
+// Streams an open file as lines with bounded memory: at most CHUNK_BYTES of raw
+// data plus maxLineChars of the current line are held at any time. A line longer
+// than maxLineChars is emitted once as a clipped prefix (clipped: true) and its
+// remainder is discarded. Any NUL byte in the bytes read rejects the file as binary.
+function* readLines(fd, maxLineChars, label, onChunk) {
+  const buf = Buffer.allocUnsafe(CHUNK_BYTES);
+  const decoder = new StringDecoder("utf8");
+  let cur = "";
+  let clipped = false;
+  let partialSeen = false;
+  let pending = [];
+
+  const append = (text) => {
+    if (clipped || text.length === 0) {
+      return;
+    }
+    const room = maxLineChars - cur.length;
+    if (text.length > room) {
+      cur += text.slice(0, room);
+      clipped = true;
+      pending.push({ text: cur, clipped: true });
+    } else {
+      cur += text;
+    }
+  };
+
+  const consume = (text) => {
+    let pos = 0;
+    for (;;) {
+      const nl = text.indexOf("\n", pos);
+      if (nl === -1) {
+        if (pos < text.length) {
+          partialSeen = true;
+          append(text.slice(pos));
+        }
+        return;
+      }
+      append(text.slice(pos, nl));
+      if (!clipped) {
+        pending.push({
+          text: cur.endsWith("\r") ? cur.slice(0, -1) : cur,
+          clipped: false,
+        });
+      }
+      cur = "";
+      clipped = false;
+      partialSeen = false;
+      pos = nl + 1;
+    }
+  };
+
+  for (;;) {
+    const n = readSync(fd, buf, 0, CHUNK_BYTES, null);
+    if (n === 0) {
+      break;
+    }
+    onChunk?.(n);
+    const chunk = buf.subarray(0, n);
+    if (chunk.includes(0)) {
+      throw new BinaryFileError(label);
+    }
+    consume(decoder.write(chunk));
+    yield* pending;
+    pending = [];
+  }
+  consume(decoder.end());
+  if (partialSeen && !clipped) {
+    pending.push({ text: cur, clipped: false });
+  }
+  yield* pending;
 }
 
-function splitLines(text) {
-  return text.replace(/\r?\n$/, "").split(/\r?\n/);
-}
-
-export function createRepoJail(repoPath) {
+// `opts.hooks` is a test seam: afterOpen(fullPath) runs between opening a file and
+// verifying it; onChunk(bytes) runs for every chunk read.
+export function createRepoJail(repoPath, opts = {}) {
   if (typeof repoPath !== "string" || repoPath.trim().length === 0) {
     throw new Error("createRepoJail expects a non-empty repo path");
   }
+  const hooks = opts?.hooks ?? {};
   const lexicalRoot = resolve(repoPath);
   const realRoot = realpathSync(lexicalRoot);
   if (!statSync(realRoot).isDirectory()) {
     throw new Error(`Repo path is not a directory: ${repoPath}`);
   }
 
-  function resolveInside(rawPath) {
-    if (typeof rawPath !== "string" || rawPath.includes("\0")) {
-      throw new Error("Invalid path: expected a string");
+  function assertNotGit(real) {
+    if (relative(realRoot, real).split(sep).includes(".git")) {
+      throw new Error("Access to .git is denied");
     }
-    const lexical = resolve(lexicalRoot, rawPath);
+  }
+
+  function resolveDirectory(rawDirectory) {
+    if (rawDirectory === undefined || rawDirectory === null || rawDirectory === "") {
+      return realRoot;
+    }
+    if (typeof rawDirectory !== "string" || rawDirectory.includes("\0")) {
+      throw new Error("Invalid directory: expected a string");
+    }
+    const lexical = resolve(lexicalRoot, rawDirectory);
     if (!isInside(lexicalRoot, lexical)) {
       throw new Error(ESCAPE_MESSAGE);
     }
@@ -123,64 +216,102 @@ export function createRepoJail(repoPath) {
       real = realpathSync(lexical);
     } catch (err) {
       if (err?.code === "ENOENT" || err?.code === "ENOTDIR") {
-        throw new Error(`Not found: ${rawPath}`);
+        throw new Error(`Not found: ${rawDirectory}`);
       }
       throw err;
     }
     if (!isInside(realRoot, real)) {
       throw new Error(ESCAPE_MESSAGE);
     }
-    const rel = relative(realRoot, real);
-    if (rel.split(sep).includes(".git")) {
-      throw new Error("Access to .git is denied");
-    }
-    return real;
-  }
-
-  function resolveDirectory(rawDirectory) {
-    if (rawDirectory === undefined || rawDirectory === null || rawDirectory === "") {
-      return realRoot;
-    }
-    const real = resolveInside(rawDirectory);
+    assertNotGit(real);
     if (!statSync(real).isDirectory()) {
       throw new Error(`Not a directory: ${rawDirectory}`);
     }
     return real;
   }
 
-  // Symlinks are never followed during walks, so nothing can leave the root.
-  function walkFiles(startDir, limit) {
-    const files = [];
-    const walk = (dir) => {
-      if (files.length >= limit) {
-        return;
+  // Opens first, then proves the descriptor is the object currently reachable at
+  // a canonical path inside the root (same dev/ino, realpath inside root). Every
+  // later read uses the descriptor, so a swap after the check cannot redirect it,
+  // and a swap before it (file or any ancestor) fails closed.
+  function openVerified(lexical, label) {
+    let fd;
+    try {
+      fd = openSync(lexical, fsConstants.O_RDONLY | fsConstants.O_NONBLOCK);
+    } catch (err) {
+      if (err?.code === "ENOENT" || err?.code === "ENOTDIR") {
+        throw new Error(`Not found: ${label}`);
       }
-      let entries;
+      throw err;
+    }
+    try {
+      const opened = fstatSync(fd);
+      hooks.afterOpen?.(lexical);
+      let real;
       try {
-        entries = readdirSync(dir, { withFileTypes: true });
+        real = realpathSync(lexical);
       } catch {
-        return;
+        throw new Error(`Path changed during access: ${label}`);
       }
-      entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-      for (const entry of entries) {
-        if (files.length >= limit) {
-          return;
-        }
-        const full = resolve(dir, entry.name);
-        if (entry.isDirectory()) {
-          if (!SKIPPED_DIRS.has(entry.name)) {
-            walk(full);
-          }
-        } else if (entry.isFile()) {
-          files.push({
-            full,
-            rel: relative(realRoot, full).split(sep).join("/"),
-          });
-        }
+      if (!isInside(realRoot, real)) {
+        throw new Error(ESCAPE_MESSAGE);
       }
-    };
-    walk(startDir);
-    return files;
+      assertNotGit(real);
+      let current;
+      try {
+        current = statSync(real);
+      } catch {
+        throw new Error(`Path changed during access: ${label}`);
+      }
+      if (current.dev !== opened.dev || current.ino !== opened.ino) {
+        throw new Error(`Path changed during access: ${label}`);
+      }
+      if (!opened.isFile()) {
+        throw new Error(`Not a regular file: ${label}`);
+      }
+      return fd;
+    } catch (err) {
+      closeSync(fd);
+      throw err;
+    }
+  }
+
+  function openJailed(rawPath) {
+    if (typeof rawPath !== "string" || rawPath.trim().length === 0 || rawPath.includes("\0")) {
+      throw new Error("Invalid path: expected a non-empty string");
+    }
+    const lexical = resolve(lexicalRoot, rawPath);
+    if (!isInside(lexicalRoot, lexical)) {
+      throw new Error(ESCAPE_MESSAGE);
+    }
+    return openVerified(lexical, rawPath);
+  }
+
+  // Lazy depth-first walk that never follows symlinks. Each directory listing is
+  // re-checked against its canonical path after it is read, so a directory swapped
+  // for a symlink mid-walk is dropped (counted in stats.skipped) rather than trusted.
+  function* iterFiles(dir, stats) {
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+      if (realpathSync(dir) !== dir) {
+        throw new Error("directory changed during walk");
+      }
+    } catch {
+      stats.skipped += 1;
+      return;
+    }
+    entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    for (const entry of entries) {
+      const full = resolve(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (!SKIPPED_DIRS.has(entry.name)) {
+          yield* iterFiles(full, stats);
+        }
+      } else if (entry.isFile()) {
+        yield { full, rel: relative(realRoot, full).split(sep).join("/") };
+      }
+    }
   }
 
   function readFileTool(args) {
@@ -189,48 +320,63 @@ export function createRepoJail(repoPath) {
     if (endLine !== undefined && endLine < startLine) {
       throw new Error("endLine must be greater than or equal to startLine");
     }
-    const real = resolveInside(args.path);
-    if (!statSync(real).isFile()) {
-      throw new Error(`Not a regular file: ${args.path}`);
-    }
-    const buf = readFileSync(real);
-    if (isBinary(buf)) {
-      throw new Error(`Binary file cannot be read as text: ${args.path}`);
-    }
-    const text = buf.toString("utf8");
-    if (text.length === 0) {
-      return "(empty file)";
-    }
-    const lines = splitLines(text);
-    if (startLine > lines.length) {
-      return `(startLine ${startLine} exceeds file length of ${lines.length} lines)`;
-    }
-    const last = Math.min(endLine ?? lines.length, lines.length);
 
+    const fd = openJailed(args.path);
     const out = [];
     let used = 0;
     let shown = startLine - 1;
     let truncated = false;
-    for (let n = startLine; n <= last; n += 1) {
-      const formatted = `L${n}: ${lines[n - 1]}`;
-      const cost = formatted.length + (out.length > 0 ? 1 : 0);
-      if (used + cost > MAX_READ_CHARS) {
-        truncated = true;
-        if (out.length === 0) {
-          out.push(formatted.slice(0, MAX_READ_CHARS));
-          shown = n;
+    let lineNo = 0;
+    try {
+      for (const line of readLines(fd, MAX_READ_CHARS, args.path, hooks.onChunk)) {
+        lineNo += 1;
+        if (lineNo < startLine) {
+          continue;
         }
-        break;
+        const formatted = `L${lineNo}: ${line.text}`;
+        const cost = formatted.length + (out.length > 0 ? 1 : 0);
+        if (line.clipped || used + cost > MAX_READ_CHARS) {
+          truncated = true;
+          if (out.length === 0) {
+            out.push(formatted.slice(0, MAX_READ_CHARS));
+            used = out[0].length;
+            shown = lineNo;
+          }
+          break;
+        }
+        out.push(formatted);
+        used += cost;
+        shown = lineNo;
+        if (endLine !== undefined && lineNo >= endLine) {
+          break;
+        }
       }
-      out.push(formatted);
-      used += cost;
-      shown = n;
+    } finally {
+      closeSync(fd);
     }
-    const body = out.join("\n");
+
+    if (lineNo === 0) {
+      return "(empty file)";
+    }
+    if (out.length === 0) {
+      return `(startLine ${startLine} exceeds file length of ${lineNo} lines)`;
+    }
     if (!truncated) {
-      return body;
+      return out.join("\n");
     }
-    return `${body}\n... [truncated: showing lines ${startLine}-${shown} of ${lines.length}]`;
+
+    const notice = (last) =>
+      `\n... [truncated at ${MAX_READ_CHARS} chars: showing lines ${startLine}-${last}]`;
+    while (out.length > 1 && used + notice(shown).length > MAX_READ_CHARS) {
+      used -= out.pop().length + 1;
+      shown -= 1;
+    }
+    let body = out.join("\n");
+    const tail = notice(shown);
+    if (body.length + tail.length > MAX_READ_CHARS) {
+      body = body.slice(0, MAX_READ_CHARS - tail.length);
+    }
+    return `${body}${tail}`;
   }
 
   function searchCodeTool(args) {
@@ -238,59 +384,80 @@ export function createRepoJail(repoPath) {
       throw new Error("Invalid pattern: expected a non-empty string");
     }
     const start = resolveDirectory(args.directory);
+    const stats = { skipped: 0 };
     const matches = [];
     let capped = false;
 
-    for (const file of walkFiles(start, MAX_WALKED_FILES)) {
-      let buf;
+    for (const file of iterFiles(start, stats)) {
+      let fd;
       try {
-        if (statSync(file.full).size > MAX_SEARCH_FILE_BYTES) {
-          continue;
-        }
-        buf = readFileSync(file.full);
+        fd = openVerified(file.full, file.rel);
       } catch {
+        stats.skipped += 1;
         continue;
       }
-      if (isBinary(buf)) {
-        continue;
-      }
-      const lines = splitLines(buf.toString("utf8"));
-      for (let idx = 0; idx < lines.length; idx += 1) {
-        if (!lines[idx].includes(args.pattern)) {
+
+      const fileMatches = [];
+      let clippedLine = false;
+      let lineNo = 0;
+      try {
+        for (const line of readLines(fd, MAX_SEARCH_SCAN_LINE_CHARS, file.rel, hooks.onChunk)) {
+          lineNo += 1;
+          if (line.text.includes(args.pattern)) {
+            fileMatches.push(
+              `${file.rel}:${lineNo}:${line.text.slice(0, MAX_SEARCH_LINE_CHARS)}`
+            );
+            if (matches.length + fileMatches.length > MAX_SEARCH_RESULTS) {
+              capped = true;
+              break;
+            }
+          } else if (line.clipped) {
+            clippedLine = true;
+          }
+        }
+      } catch (err) {
+        if (err instanceof BinaryFileError) {
           continue;
         }
-        if (matches.length >= MAX_SEARCH_RESULTS) {
-          capped = true;
-          break;
-        }
-        matches.push(`${file.rel}:${idx + 1}:${lines[idx].slice(0, MAX_SEARCH_LINE_CHARS)}`);
+        stats.skipped += 1;
+        continue;
+      } finally {
+        closeSync(fd);
       }
+
+      if (clippedLine) {
+        stats.skipped += 1;
+      }
+      matches.push(...fileMatches.slice(0, MAX_SEARCH_RESULTS - matches.length));
       if (capped) {
         break;
       }
     }
 
-    if (matches.length === 0) {
-      return "No matches found.";
+    let body = matches.length === 0 ? "No matches found." : matches.join("\n");
+    if (capped) {
+      body += `\n... [truncated: showing first ${MAX_SEARCH_RESULTS} matches]`;
     }
-    const body = matches.join("\n");
-    return capped
-      ? `${body}\n... [truncated: showing first ${MAX_SEARCH_RESULTS} matches]`
-      : body;
+    if (stats.skipped > 0) {
+      body += `\n[search incomplete: ${stats.skipped} file(s) or directories could not be fully scanned (unreadable, changed during the scan, or containing lines over ${MAX_SEARCH_SCAN_LINE_CHARS} chars)]`;
+    }
+    return body;
   }
 
   function listFilesTool(args) {
     const start = resolveDirectory(args.directory);
-    const walked = walkFiles(start, MAX_LIST_ENTRIES + 1);
-    if (walked.length === 0) {
+    const collected = [];
+    for (const file of iterFiles(start, { skipped: 0 })) {
+      collected.push(file.rel);
+      if (collected.length > MAX_LIST_ENTRIES) {
+        break;
+      }
+    }
+    if (collected.length === 0) {
       return "(no files found)";
     }
-    const capped = walked.length > MAX_LIST_ENTRIES;
-    const rels = walked
-      .slice(0, MAX_LIST_ENTRIES)
-      .map((f) => f.rel)
-      .sort();
-    const body = rels.join("\n");
+    const capped = collected.length > MAX_LIST_ENTRIES;
+    const body = collected.slice(0, MAX_LIST_ENTRIES).sort().join("\n");
     return capped
       ? `${body}\n... [truncated: showing first ${MAX_LIST_ENTRIES} files]`
       : body;

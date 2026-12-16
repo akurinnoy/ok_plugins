@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   mkdirSync,
   mkdtempSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -103,7 +104,7 @@ test(
     const jail = createRepoJail(root);
     await assert.rejects(async () => jail.execute("read_file", { path: "bin.dat" }), /binary/i);
     const out = await jail.execute("read_file", { path: "big.txt" });
-    assert.ok(out.length < 200_500, `length ${out.length}`);
+    assert.ok(out.length <= 200_000, `length ${out.length}`);
     assert.match(out, /truncated/i);
     await assert.rejects(async () => jail.execute("read_file", { path: "missing.txt" }), /not found|ENOENT/i);
   })
@@ -510,3 +511,205 @@ test("queryModel runs the tool loop over openai-responses (streamed function_cal
     output: "file body",
   });
 });
+
+test(
+  "read_file output including the truncation notice never exceeds 200_000 chars",
+  withRepo(async (root) => {
+    const jail = createRepoJail(root);
+
+    writeFileSync(join(root, "oneline.txt"), "a".repeat(250_000));
+    const single = await jail.execute("read_file", { path: "oneline.txt" });
+    assert.ok(single.length <= 200_000, `single-line length ${single.length}`);
+    assert.match(single, /truncated/i);
+
+    writeFileSync(join(root, "multi.txt"), `${"b".repeat(99)}\n`.repeat(10_000));
+    const multi = await jail.execute("read_file", { path: "multi.txt" });
+    assert.ok(multi.length <= 200_000, `multiline length ${multi.length}`);
+    assert.match(multi, /truncated.*showing lines 1-\d+/i);
+
+    writeFileSync(join(root, "fits.txt"), "c".repeat(199_000));
+    const fits = await jail.execute("read_file", { path: "fits.txt" });
+    assert.doesNotMatch(fits, /truncated/i);
+    assert.equal(fits, `L1: ${"c".repeat(199_000)}`);
+  })
+);
+
+test(
+  "read_file supports startLine/endLine, CRLF and trailing-newline semantics",
+  withRepo(async (root) => {
+    writeFileSync(join(root, "lines.txt"), "one\r\ntwo\nthree\n");
+    writeFileSync(join(root, "empty.txt"), "");
+    const jail = createRepoJail(root);
+    assert.equal(await jail.execute("read_file", { path: "lines.txt" }), "L1: one\nL2: two\nL3: three");
+    assert.equal(await jail.execute("read_file", { path: "lines.txt", startLine: 2, endLine: 2 }), "L2: two");
+    assert.match(await jail.execute("read_file", { path: "lines.txt", startLine: 9 }), /exceeds file length of 3 lines/);
+    assert.equal(await jail.execute("read_file", { path: "empty.txt" }), "(empty file)");
+  })
+);
+
+test(
+  "read_file reads a bounded number of bytes from a huge one-line file",
+  withRepo(async (root) => {
+    const chunks = [];
+    writeFileSync(join(root, "huge.txt"), "a".repeat(50_000_000));
+    const jail = createRepoJail(root, { hooks: { onChunk: (n) => chunks.push(n) } });
+    const out = await jail.execute("read_file", { path: "huge.txt" });
+    assert.ok(out.length <= 200_000);
+    const total = chunks.reduce((a, b) => a + b, 0);
+    assert.ok(chunks.length > 0, "reader must report chunked reads");
+    assert.ok(total <= 1_000_000, `read ${total} bytes`);
+  })
+);
+
+test(
+  "read_file rejects NUL bytes anywhere in the scanned bytes, not just the first chunk",
+  withRepo(async (root) => {
+    const jail = createRepoJail(root);
+    const head = `${"x".repeat(99)}\n`.repeat(1000);
+    writeFileSync(join(root, "late-nul.txt"), Buffer.concat([Buffer.from(head), Buffer.from([0]), Buffer.from("tail\n")]));
+    await assert.rejects(async () => jail.execute("read_file", { path: "late-nul.txt" }), /binary/i);
+
+    const text = `${"y".repeat(99)}\n`.repeat(3000);
+    writeFileSync(join(root, "boundary-nul.txt"), Buffer.concat([Buffer.from(text), Buffer.from("last\0\n")]));
+    await assert.rejects(
+      async () => jail.execute("read_file", { path: "boundary-nul.txt", startLine: 3001 }),
+      /binary/i
+    );
+  })
+);
+
+test(
+  "read_file fails closed when the file is swapped for an outside symlink after it was opened",
+  withRepo(async (root, outside) => {
+    writeFileSync(join(root, "a.txt"), "inside content");
+    writeFileSync(join(outside, "secret.txt"), "OUTSIDE SECRET");
+    let swapped = false;
+    const jail = createRepoJail(root, {
+      hooks: {
+        afterOpen: (full) => {
+          if (swapped || !full.endsWith("a.txt")) return;
+          swapped = true;
+          rmSync(full);
+          symlinkSync(join(outside, "secret.txt"), full);
+        },
+      },
+    });
+    await assert.rejects(async () => jail.execute("read_file", { path: "a.txt" }), /Path escapes repo root/);
+    assert.ok(swapped, "hook must have run");
+  })
+);
+
+test(
+  "read_file fails closed when an ancestor directory is swapped for an outside symlink",
+  withRepo(async (root, outside) => {
+    mkdirSync(join(outside, "nested"));
+    writeFileSync(join(outside, "nested", "deep.js"), "OUTSIDE SECRET");
+    let swapped = false;
+    const jail = createRepoJail(root, {
+      hooks: {
+        afterOpen: () => {
+          if (swapped) return;
+          swapped = true;
+          renameSync(join(root, "src"), join(root, "src-old"));
+          symlinkSync(outside, join(root, "src"));
+        },
+      },
+    });
+    await assert.rejects(async () => jail.execute("read_file", { path: "src/nested/deep.js" }), /Path escapes repo root/);
+    assert.ok(swapped);
+  })
+);
+
+test(
+  "read_file fails closed when the opened file is replaced by a different in-repo file",
+  withRepo(async (root) => {
+    writeFileSync(join(root, "a.txt"), "original");
+    writeFileSync(join(root, "b.txt"), "replacement");
+    let swapped = false;
+    const jail = createRepoJail(root, {
+      hooks: {
+        afterOpen: () => {
+          if (swapped) return;
+          swapped = true;
+          renameSync(join(root, "b.txt"), join(root, "a.txt"));
+        },
+      },
+    });
+    await assert.rejects(async () => jail.execute("read_file", { path: "a.txt" }), /changed during access/i);
+  })
+);
+
+test(
+  "search_code skips a file swapped for an outside symlink and reports the search as incomplete",
+  withRepo(async (root, outside) => {
+    writeFileSync(join(root, "a.txt"), "needle inside\n");
+    writeFileSync(join(outside, "secret.txt"), "needle OUTSIDE SECRET\n");
+    let swapped = false;
+    const jail = createRepoJail(root, {
+      hooks: {
+        afterOpen: (full) => {
+          if (swapped || !full.endsWith("a.txt")) return;
+          swapped = true;
+          rmSync(full);
+          symlinkSync(join(outside, "secret.txt"), full);
+        },
+      },
+    });
+    const out = await jail.execute("search_code", { pattern: "needle", directory: "." });
+    assert.ok(swapped);
+    assert.doesNotMatch(out, /OUTSIDE SECRET/);
+    assert.match(out, /search incomplete/i);
+  })
+);
+
+test(
+  "search_code has no candidate budget: finds a match after 20_000+ earlier files",
+  withRepo(async (root) => {
+    mkdirSync(join(root, "bulk"));
+    for (let i = 0; i < 20_100; i += 1) {
+      writeFileSync(join(root, "bulk", `f${String(i).padStart(5, "0")}.txt`), "x\n");
+    }
+    mkdirSync(join(root, "zzz"));
+    writeFileSync(join(root, "zzz", "match.txt"), "the needle\n");
+    const jail = createRepoJail(root);
+    const out = await jail.execute("search_code", { pattern: "needle" });
+    assert.match(out, /zzz\/match\.txt:1:the needle/);
+  })
+);
+
+test(
+  "search_code scans files larger than 1 MB",
+  withRepo(async (root) => {
+    writeFileSync(join(root, "large.txt"), `${"filler line\n".repeat(200_000)}the needle\n`);
+    const jail = createRepoJail(root);
+    const out = await jail.execute("search_code", { pattern: "needle" });
+    assert.match(out, /large\.txt:200001:the needle/);
+    assert.doesNotMatch(out, /incomplete/i);
+  })
+);
+
+test(
+  "search_code stops traversing once the result limit is reached",
+  withRepo(async (root) => {
+    for (let i = 0; i < 200; i += 1) {
+      writeFileSync(join(root, `m${String(i).padStart(3, "0")}.txt`), "needle\n");
+    }
+    let opened = 0;
+    const jail = createRepoJail(root, { hooks: { afterOpen: () => { opened += 1; } } });
+    const out = await jail.execute("search_code", { pattern: "needle" });
+    assert.equal(out.split("\n").filter((l) => /^[^\s.[].*:\d+:/.test(l)).length, 50);
+    assert.match(out, /truncated/i);
+    assert.ok(opened > 0 && opened <= 52, `opened ${opened} files`);
+  })
+);
+
+test(
+  "search_code reports an incomplete scan when a line is too long to scan fully",
+  withRepo(async (root) => {
+    writeFileSync(join(root, "minified.js"), `${"a".repeat(1_200_000)}needle`);
+    const jail = createRepoJail(root);
+    const out = await jail.execute("search_code", { pattern: "needle" });
+    assert.match(out, /search incomplete/i);
+    assert.doesNotMatch(out, /^No matches found\.$/);
+  })
+);
