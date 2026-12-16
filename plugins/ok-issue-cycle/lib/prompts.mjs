@@ -223,13 +223,25 @@ export function extractTrailingJson(text) {
     return null;
   }
 
-  const fenceRe = /```(?:json)?[ \t]*\r?\n([\s\S]*?)```/gi;
-  const matches = [...text.matchAll(fenceRe)];
-  if (matches.length > 0) {
-    const last = matches[matches.length - 1];
-    const after = text.slice(last.index + last[0].length);
-    if (after.trim().length === 0) {
-      const parsed = parseJsonObject(last[1].trim());
+  // Parse the final block from its closing fence: the nearest preceding fence
+  // line is its opening, so earlier code examples cannot be mistaken for it.
+  const lines = text.split(/\r?\n/);
+  const fenceIdx = [];
+  lines.forEach((line, i) => {
+    if (/^\s{0,3}```/.test(line)) {
+      fenceIdx.push(i);
+    }
+  });
+  if (fenceIdx.length >= 2) {
+    const close = fenceIdx[fenceIdx.length - 1];
+    const open = fenceIdx[fenceIdx.length - 2];
+    const trailingBlank = lines.slice(close + 1).every((l) => l.trim() === "");
+    if (
+      trailingBlank &&
+      /^\s{0,3}```\s*$/.test(lines[close]) &&
+      /^\s{0,3}```\s*(?:json)?\s*$/i.test(lines[open])
+    ) {
+      const parsed = parseJsonObject(lines.slice(open + 1, close).join("\n").trim());
       if (parsed) {
         return parsed;
       }

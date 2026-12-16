@@ -1,10 +1,10 @@
-import { execFile } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { promisify } from "node:util";
 import { queryModel } from "./enmaas.mjs";
 import { createRepoJail } from "./tools.mjs";
 import {
+  MAX_REVIEW_DIFF_CHARS,
   buildPlanFormatRetryPrompt,
   buildPlanPrompt,
   buildReviewFormatRetryPrompt,
@@ -16,9 +16,8 @@ import {
   validateSpec,
 } from "./prompts.mjs";
 
-const execFileAsync = promisify(execFile);
-const GIT_MAX_BUFFER = 256 * 1024 * 1024;
-const GIT_TIMEOUT_MS = 60_000;
+const EXEC_TIMEOUT_MS = 60_000;
+const MAX_STDERR_CHARS = 64 * 1024;
 
 class StageExit extends Error {
   constructor(exitCode, message) {
@@ -27,14 +26,78 @@ class StageExit extends Error {
   }
 }
 
-async function defaultExecFn(cmd, args, opts = {}) {
-  const res = await execFileAsync(cmd, args, {
-    cwd: opts.cwd,
-    env: opts.env,
-    timeout: opts.timeout ?? GIT_TIMEOUT_MS,
-    maxBuffer: opts.maxBuffer ?? GIT_MAX_BUFFER,
+// Streams stdout: keeps at most `opts.maxStdoutChars` characters, drains the rest
+// so the child can finish, then settles on the exit status. Rejections mirror
+// execFile's error shape: numeric `code` = exit status, `killed`/`signal` =
+// timeout, string `code` (e.g. ENOENT) = spawn failure.
+export function defaultExecFn(cmd, args, opts = {}) {
+  const limit = Number.isFinite(opts.maxStdoutChars)
+    ? opts.maxStdoutChars
+    : Infinity;
+  const timeoutMs = opts.timeout ?? EXEC_TIMEOUT_MS;
+  return new Promise((resolvePromise, reject) => {
+    const child = spawn(cmd, args, {
+      cwd: opts.cwd,
+      env: opts.env,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const kept = [];
+    let keptChars = 0;
+    let stderr = "";
+    let timedOut = false;
+    let settled = false;
+    const settle = (fn, value) => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        fn(value);
+      }
+    };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGTERM");
+    }, timeoutMs);
+
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      if (keptChars >= limit) {
+        return;
+      }
+      const take = chunk.length > limit - keptChars ? chunk.slice(0, limit - keptChars) : chunk;
+      kept.push(take);
+      keptChars += take.length;
+    });
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk) => {
+      if (stderr.length < MAX_STDERR_CHARS) {
+        stderr += chunk.slice(0, MAX_STDERR_CHARS - stderr.length);
+      }
+    });
+    child.on("error", (err) => settle(reject, Object.assign(err, { stderr })));
+    child.on("close", (code, signal) => {
+      if (timedOut) {
+        settle(
+          reject,
+          Object.assign(new Error(`${cmd} timed out after ${timeoutMs}ms`), {
+            killed: true,
+            signal,
+            code: null,
+            stderr,
+          })
+        );
+      } else if (code !== 0) {
+        settle(
+          reject,
+          Object.assign(
+            new Error(`${cmd} exited with ${code ?? `signal ${signal}`}`),
+            { code, signal, stderr }
+          )
+        );
+      } else {
+        settle(resolvePromise, { stdout: kept.join(""), stderr });
+      }
+    });
   });
-  return { stdout: String(res.stdout ?? ""), stderr: String(res.stderr ?? "") };
 }
 
 function emit(stream, text) {
@@ -177,14 +240,31 @@ function buildQueryOpts(opts, jail) {
   };
 }
 
-function writeOutFile(outFile, content) {
+function assertOutDirExists(outFile) {
   if (typeof outFile !== "string" || outFile.trim().length === 0) {
     throw new StageExit(2, "Missing required --out file path");
   }
+  const parent = dirname(resolve(outFile));
+  let isDir = false;
   try {
-    const target = resolve(outFile);
-    mkdirSync(dirname(target), { recursive: true });
-    writeFileSync(target, content.endsWith("\n") ? content : `${content}\n`);
+    isDir = statSync(parent).isDirectory();
+  } catch {
+    // Missing parent is reported below.
+  }
+  if (!isDir) {
+    throw new StageExit(
+      2,
+      `Output directory does not exist: ${parent} (create it before running the stage)`
+    );
+  }
+}
+
+function writeOutFile(outFile, content) {
+  try {
+    writeFileSync(
+      resolve(outFile),
+      content.endsWith("\n") ? content : `${content}\n`
+    );
   } catch (err) {
     throw new StageExit(
       3,
@@ -196,9 +276,7 @@ function writeOutFile(outFile, content) {
 async function runDocumentStage(opts, { stage, prepare, validate, retryFor }) {
   const streams = resolveStreams(opts);
   try {
-    if (typeof opts.outFile !== "string" || opts.outFile.trim().length === 0) {
-      throw new StageExit(2, "Missing required --out file path");
-    }
+    assertOutDirExists(opts.outFile);
     const jail = openJail(opts.repoPath);
     const prompt = prepare(jail);
     const queryFn = resolveQueryFn(opts);
@@ -297,17 +375,27 @@ async function readDiff(opts) {
     res = await execFn(
       "git",
       ["diff", "--no-color", "--no-ext-diff", range, "--"],
-      { cwd: opts.repoPath }
+      {
+        cwd: opts.repoPath,
+        env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
+        maxStdoutChars: MAX_REVIEW_DIFF_CHARS + 1,
+      }
     );
   } catch (err) {
     const detail = String(err?.stderr ?? "").trim() || errorMessage(err);
-    throw new StageExit(2, `git diff failed for range ${range}: ${detail}`);
+    // A numeric exit status means git rejected the input (e.g. bad revision);
+    // timeouts, signals and spawn failures are runtime failures.
+    const invalidInput = Number.isInteger(err?.code) && !err?.killed;
+    throw new StageExit(
+      invalidInput ? 2 : 3,
+      `git diff ${invalidInput ? "failed" : "could not run"} for range ${range}: ${detail}`
+    );
   }
-  const diff = typeof res === "string" ? res : String(res?.stdout ?? "");
-  if (diff.trim().length === 0) {
+  const raw = typeof res === "string" ? res : String(res?.stdout ?? "");
+  if (raw.trim().length === 0) {
     throw new StageExit(2, `No changes in range ${range}`);
   }
-  return diff;
+  return raw.slice(0, MAX_REVIEW_DIFF_CHARS + 1);
 }
 
 export async function runReviewStage(opts) {

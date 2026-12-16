@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,7 +15,9 @@ import {
   parseVerdict,
   validatePlan,
 } from "../lib/prompts.mjs";
-import { runPlanStage, runReviewStage, runSpecStage } from "../lib/stages.mjs";
+import * as stages from "../lib/stages.mjs";
+
+const { runPlanStage, runReviewStage, runSpecStage } = stages;
 
 const preset = resolvePreset(
   loadConfig({ env: { OK_ISSUE_CYCLE_HOME: join(tmpdir(), "ok-issue-cycle-none") }, stderr: () => {} })
@@ -148,6 +151,25 @@ test("extractTrailingJson handles fenced, bare and absent JSON", () => {
   assert.equal(extractTrailingJson('```json\n{bad\n```'), null);
 });
 
+test("extractTrailingJson ignores earlier tagged code blocks before the final json block", () => {
+  const text = [
+    "Example of the problem:",
+    "```js",
+    "const x = 1;",
+    "```",
+    "Some prose between blocks.",
+    "```json",
+    JSON.stringify(APPROVE),
+    "```",
+    "",
+  ].join("\n");
+  assert.deepEqual(extractTrailingJson(text), APPROVE);
+  assert.equal(parseVerdict(text).ok, true);
+  const untaggedFirst = "```\nplain\n```\ntext\n```json\n" + JSON.stringify(APPROVE) + "\n```";
+  assert.deepEqual(extractTrailingJson(untaggedFirst), APPROVE);
+  assert.equal(extractTrailingJson("```js\n{\"a\":1}\n```"), null);
+});
+
 test("parseVerdict accepts valid shapes and rejects wrong ones", () => {
   assert.equal(parseVerdict(asFence(APPROVE)).ok, true);
   assert.deepEqual(parseVerdict(asFence(CHANGES)).verdict, CHANGES);
@@ -177,7 +199,7 @@ test(
   "runPlanStage happy path writes outFile and echoes content",
   makeEnv(async (dir) => {
     const { queryFn, calls } = scripted([VALID_PLAN]);
-    const outFile = join(dir, "out", "plan.md");
+    const outFile = join(dir, "plan.md");
     const opts = base(dir, { specFile: join(dir, "spec.md"), outFile, queryFn });
     const res = await runPlanStage(opts);
     assert.equal(res.exitCode, 0);
@@ -417,7 +439,7 @@ test(
         range: "main..HEAD",
         queryFn,
         execFn: async () => {
-          throw Object.assign(new Error("exit 128"), { stderr: "bad revision" });
+          throw Object.assign(new Error("exit 128"), { code: 128, stderr: "bad revision" });
         },
       })
     );
@@ -571,5 +593,185 @@ test(
     const res = await runReviewStage(opts);
     assert.equal(res.exitCode, 1);
     assert.equal(opts.stderr.text(), "");
+  })
+);
+
+test(
+  "runReviewStage takes a verdict that follows an earlier code example without a retry",
+  makeEnv(async (dir) => {
+    const text = `Example:\n\`\`\`js\nconst x = 1;\n\`\`\`\n${asFence(APPROVE)}`;
+    const { queryFn, calls } = scripted([text]);
+    const res = await runReviewStage(
+      base(dir, { range: "main..HEAD", queryFn, execFn: gitDiff })
+    );
+    assert.equal(res.exitCode, 0);
+    assert.equal(calls.length, 1);
+  })
+);
+
+test(
+  "document stages leave a missing output directory untouched and exit 2 naming it",
+  makeEnv(async (dir) => {
+    const missingDir = join(dir, "not", "yet");
+    const outFile = join(missingDir, "out.md");
+    const plan = scripted([VALID_PLAN]);
+    const planRes = await runPlanStage(
+      base(dir, { specFile: join(dir, "spec.md"), outFile, queryFn: plan.queryFn })
+    );
+    assert.equal(planRes.exitCode, 2);
+    assert.ok(planRes.output.includes(missingDir));
+    assert.equal(plan.calls.length, 0);
+
+    const spec = scripted(["# Spec\nBody"]);
+    const specRes = await runSpecStage(
+      base(dir, {
+        issueFile: join(dir, "issue.json"),
+        verdictFile: join(dir, "verdict.md"),
+        outFile,
+        queryFn: spec.queryFn,
+      })
+    );
+    assert.equal(specRes.exitCode, 2);
+    assert.ok(specRes.output.includes(missingDir));
+    assert.equal(spec.calls.length, 0);
+    assert.equal(existsSync(join(dir, "not")), false);
+  })
+);
+
+test(
+  "document stages exit 2 when the output parent is a file, not a directory",
+  makeEnv(async (dir) => {
+    const { queryFn, calls } = scripted([VALID_PLAN]);
+    const res = await runPlanStage(
+      base(dir, {
+        specFile: join(dir, "spec.md"),
+        outFile: join(dir, "spec.md", "plan.md"),
+        queryFn,
+      })
+    );
+    assert.equal(res.exitCode, 2);
+    assert.equal(calls.length, 0);
+  })
+);
+
+test(
+  "runReviewStage separates git exit failures (2) from git execution failures (3)",
+  makeEnv(async (dir) => {
+    const { queryFn, calls } = scripted([asFence(APPROVE)]);
+    const run = (err) =>
+      runReviewStage(
+        base(dir, {
+          range: "main..HEAD",
+          queryFn,
+          execFn: async () => {
+            throw err;
+          },
+        })
+      );
+    const badRevision = await run(
+      Object.assign(new Error("exit 128"), { code: 128, stderr: "bad revision" })
+    );
+    assert.equal(badRevision.exitCode, 2);
+
+    const timeout = await run(
+      Object.assign(new Error("git timed out after 60000ms"), {
+        killed: true,
+        signal: "SIGTERM",
+        code: null,
+      })
+    );
+    assert.equal(timeout.exitCode, 3);
+    assert.match(timeout.output, /timed out/);
+
+    const missingGit = await run(
+      Object.assign(new Error("spawn git ENOENT"), { code: "ENOENT" })
+    );
+    assert.equal(missingGit.exitCode, 3);
+    assert.match(missingGit.output, /ENOENT/);
+    assert.equal(calls.length, 0);
+  })
+);
+
+function nodeExec(script, opts = {}) {
+  return stages.defaultExecFn(process.execPath, ["-e", script], opts);
+}
+
+test("defaultExecFn retains only the stdout prefix, drains the rest, and checks exit status", async () => {
+  assert.equal(typeof stages.defaultExecFn, "function");
+  const flood = "process.stdout.write('x'.repeat(5_000_000));";
+  const ok = await nodeExec(flood, { maxStdoutChars: 1000 });
+  assert.equal(ok.stdout.length, 1000);
+
+  const full = await nodeExec("process.stdout.write('abc')");
+  assert.equal(full.stdout, "abc");
+
+  await assert.rejects(
+    nodeExec(`${flood}process.stderr.write('boom');process.exitCode=3;`, { maxStdoutChars: 10 }),
+    (err) => err.code === 3 && /boom/.test(err.stderr)
+  );
+  await assert.rejects(
+    nodeExec("setInterval(() => {}, 1000)", { timeout: 150 }),
+    (err) => err.killed === true && /timed out/.test(err.message)
+  );
+  await assert.rejects(
+    stages.defaultExecFn("ok-issue-cycle-no-such-binary", []),
+    (err) => err.code === "ENOENT"
+  );
+});
+
+function makeGitRepo(dir) {
+  const git = (...args) =>
+    execFileSync(
+      "git",
+      ["-c", "user.email=t@example.com", "-c", "user.name=t", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", ...args],
+      { cwd: dir, stdio: "pipe" }
+    );
+  git("init", "-q");
+  writeFileSync(join(dir, "seed.txt"), "seed\n");
+  git("add", ".");
+  git("commit", "-q", "-m", "seed");
+  return git;
+}
+
+test(
+  "runReviewStage streams a huge real git diff, retaining only the capped prefix",
+  makeEnv(async (dir) => {
+    const git = makeGitRepo(dir);
+    const lines = Array.from({ length: 12_000 }, (_, i) => `line-${i}-${"y".repeat(60)}`);
+    lines.push("TAIL-MARKER");
+    writeFileSync(join(dir, "big.txt"), `${lines.join("\n")}\n`);
+    git("add", ".");
+    git("commit", "-q", "-m", "big");
+
+    let captured = null;
+    const execFn = async (cmd, args, o) => {
+      assert.equal(o.maxStdoutChars, MAX_REVIEW_DIFF_CHARS + 1);
+      captured = await stages.defaultExecFn(cmd, args, o);
+      return captured;
+    };
+    const { queryFn, calls } = scripted([asFence(APPROVE)]);
+    const res = await runReviewStage(
+      base(dir, { range: "HEAD~1..HEAD", queryFn, execFn })
+    );
+    assert.equal(res.exitCode, 0);
+    assert.equal(captured.stdout.length, MAX_REVIEW_DIFF_CHARS + 1);
+    assert.match(calls[0].prompt, /Diff truncated at 200000 characters/);
+    assert.equal(calls[0].prompt.includes("TAIL-MARKER"), false);
+  })
+);
+
+test(
+  "runReviewStage with the default git runner: bad revision exits 2, no changes exits 2",
+  makeEnv(async (dir) => {
+    makeGitRepo(dir);
+    const { queryFn, calls } = scripted([asFence(APPROVE)]);
+    const bad = await runReviewStage(
+      base(dir, { range: "no-such-rev..HEAD", queryFn })
+    );
+    assert.equal(bad.exitCode, 2);
+    const same = await runReviewStage(base(dir, { range: "HEAD..HEAD", queryFn }));
+    assert.equal(same.exitCode, 2);
+    assert.match(same.output, /No changes in range HEAD\.\.HEAD/);
+    assert.equal(calls.length, 0);
   })
 );
