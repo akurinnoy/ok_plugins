@@ -138,7 +138,7 @@ node plugins/ok-issue-cycle/scripts/issue-cycle.mjs review --repo <path> --range
 - Stage output is validated (verdict JSON schema; plan structure). On failure the model is re-prompted once, then the stage exits `3` with the raw output in the error.
 - Large diffs passed to `review` are capped (200,000 characters) with an explicit truncation notice in the prompt.
 - `--timeout-ms` defaults to `600000`. `ENMAAS_BASE_URL` overrides the gateway (default `https://api.enmaas.devshift.net`).
-- **Progress:** `spec`, `plan`, and `review` narrate each stage and model call on stderr (`[plan] <model> started`, `[plan] done in <S>s`, `[review] failed in <S>s: ...`); `--progress-file <path>` mirrors the same events to a file, one `<ISO timestamp> <message>` line per event, and the `ok-issue-cycle` skill tails it to relay live status in chat.
+- **Progress:** `spec`, `plan`, and `review` narrate each stage and model call on stderr (`[plan] <model> started`, `[plan] done in <S>s`, `[review] failed in <S>s: ...`); `--progress-file <path>` mirrors the same events to a file, one `<ISO timestamp> <message>` line per event, and the `ok-issue-cycle` skill relays new lines while the run is in flight (`BashOutput` in Claude Code; `tail` in OpenCode and Codex).
 
 **Exit codes (uniform):**
 

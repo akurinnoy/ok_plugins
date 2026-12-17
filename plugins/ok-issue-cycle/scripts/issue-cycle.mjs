@@ -45,7 +45,7 @@ const USAGE_TEXT = [
   "  node scripts/issue-cycle.mjs --help",
   "",
   "Stage options:",
-  "  --progress-file <path>  Append timestamped progress events to <path> (always mirrored to stderr)",
+  "  --progress-file <path>  Write timestamped progress events to <path> (re-created on each run; always mirrored to stderr)",
   "",
   "Environment:",
   "  ENMAAS_API_KEY       Required for EnMaaS-backed stages",

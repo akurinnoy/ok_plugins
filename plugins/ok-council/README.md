@@ -175,7 +175,7 @@ node plugins/ok-council/scripts/council.mjs benchmark-chairman --run council-176
 node plugins/ok-council/scripts/council.mjs run --preset balanced --query "..." --progress-file /tmp/ok-council-progress.log
 ```
 
-**Progress:** `run` narrates each phase and model call on stderr; `--progress-file <path>` mirrors the same events to a file, one `<ISO timestamp> <message>` line per event, and the `ok-council` skill tails it to relay live status in chat.
+**Progress:** `run` narrates each phase and model call on stderr; `--progress-file <path>` mirrors the same events to a file, one `<ISO timestamp> <message>` line per event, and the `ok-council` skill relays new lines while the run is in flight (`BashOutput` in Claude Code; `tail` in OpenCode and Codex).
 
 ## Configuration (`~/.ok-plugins/ok-council/config.json`)
 

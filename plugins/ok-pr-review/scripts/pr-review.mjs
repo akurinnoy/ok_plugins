@@ -115,7 +115,7 @@ const USAGE_TEXT = [
   "  --delta                               Incremental re-review mode",
   "  --budget <n>                          Max inline comment budget (default: 12)",
   "  --timeout-ms <ms>                     Per-request EnMaaS timeout in ms (default: 600000)",
-  "  --progress-file <path>                Append timestamped progress events to <path> (always mirrored to stderr)",
+  "  --progress-file <path>                Write timestamped progress events to <path> (re-created on each run; always mirrored to stderr)",
   "  --data-root <dir>                     Override data root (default: ${OK_PR_REVIEW_HOME:-${OK_PLUGINS_HOME:-~/.ok-plugins}/ok-pr-review})",
   "  --mode <mode>                         Mode for `post` (pending|comment|request-changes|approve) or `learn-repo` (keep|regenerate|merge)",
   "  --file <path>                         Explicit markdown/JSON payload file for `post`",

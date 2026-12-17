@@ -155,7 +155,7 @@ Default preset when unspecified: **`default`** (alias: **`--mix`**).
 
 After `run` or `draft`, the skill presents the verdict, finding counts, fact-check summary (`confirmed / corrected / dropped / needHuman`), any `Needs a human decision` or `Dropped for budget` items, and the drafted comments from `{pr}-comment.md` — then **waits for your explicit confirmation** before posting (`pending`, `comment`, `request-changes`, or `approve`).
 
-**Progress:** `run`, `summary`, `review`, `deep-review`, `impact`, `draft`, and `learn-repo` narrate each stage and model call on stderr; `--progress-file <path>` mirrors the same events to a file, one `<ISO timestamp> <message>` line per event, and the `ok-pr-review` skill tails it to relay live status in chat.
+**Progress:** `run`, `summary`, `review`, `deep-review`, `impact`, `draft`, and `learn-repo` narrate each stage and model call on stderr; `--progress-file <path>` mirrors the same events to a file, one `<ISO timestamp> <message>` line per event, and the `ok-pr-review` skill relays new lines while the run is in flight (`BashOutput` in Claude Code; `tail` in OpenCode and Codex).
 
 ### Direct CLI Commands
 
