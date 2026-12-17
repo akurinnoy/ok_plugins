@@ -188,7 +188,7 @@ On first run the plugin writes a commented template to `~/.ok-plugins/ok-council
 // Regenerate with: node scripts/council.mjs config reset
 {
   // "defaultPreset": "balanced",
-  "$generatedBy": "ok-council@2.3.0"
+  "$generatedBy": "ok-council@2.3.1"
 }
 ```
 
@@ -197,7 +197,7 @@ To change the default preset, uncomment the single `"defaultPreset"` line and se
 ```jsonc
 {
   "defaultPreset": "frontier",
-  "$generatedBy": "ok-council@2.3.0"
+  "$generatedBy": "ok-council@2.3.1"
 }
 ```
 

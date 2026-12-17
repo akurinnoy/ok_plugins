@@ -164,7 +164,7 @@ On first run the plugin writes a commented template to `~/.ok-plugins/ok-issue-c
 // Regenerate with: node scripts/issue-cycle.mjs config reset
 {
   // "defaultPreset": "hosted",
-  "$generatedBy": "ok-issue-cycle@2.2.0"
+  "$generatedBy": "ok-issue-cycle@2.2.1"
 }
 ```
 
@@ -173,7 +173,7 @@ To change the default preset, uncomment the single `"defaultPreset"` line and se
 ```jsonc
 {
   "defaultPreset": "anthropic",
-  "$generatedBy": "ok-issue-cycle@2.2.0"
+  "$generatedBy": "ok-issue-cycle@2.2.1"
 }
 ```
 
@@ -238,8 +238,8 @@ Or load from a local checkout in `opencode.jsonc`:
 
 ```text
 plugins/ok-issue-cycle/
-├── .claude-plugin/plugin.json         # Claude Code manifest (v2.2.0)
-├── .codex-plugin/plugin.json          # Codex CLI manifest (v2.2.0)
+├── .claude-plugin/plugin.json         # Claude Code manifest (v2.2.1)
+├── .codex-plugin/plugin.json          # Codex CLI manifest (v2.2.1)
 ├── package.json                       # OpenCode v2 ESM package manifest (zero dependencies)
 ├── index.js                           # OpenCode v2 skill registration + best-effort config bootstrap
 ├── skills/
