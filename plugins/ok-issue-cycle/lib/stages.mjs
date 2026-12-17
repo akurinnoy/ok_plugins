@@ -116,6 +116,10 @@ function errorMessage(err) {
   return err instanceof Error ? err.message : String(err);
 }
 
+function elapsedSeconds(t0) {
+  return Math.round((Date.now() - t0) / 1000);
+}
+
 function resolveStreams(opts) {
   return {
     stdout: opts.stdout ?? process.stdout,
@@ -294,19 +298,28 @@ async function runDocumentStage(opts, { stage, prepare, validate, retryFor }) {
     const jail = openJail(opts.repoPath);
     const prompt = prepare(jail);
     const queryFn = resolveQueryFn(opts);
-    const checked = await queryValidated({
-      stage,
-      queryFn,
-      model: opts.preset.planner,
-      prompt,
-      queryOpts: buildQueryOpts(opts, jail),
-      retryPromptFor: retryFor,
-      validate: (raw) => {
-        const content = stripOuterFence(raw);
-        const result = validate(content);
-        return result.ok ? { ok: true, content } : result;
-      },
-    });
+    opts.log?.(`[${stage}] ${opts.preset.planner.name} started`);
+    const t0 = Date.now();
+    let checked;
+    try {
+      checked = await queryValidated({
+        stage,
+        queryFn,
+        model: opts.preset.planner,
+        prompt,
+        queryOpts: buildQueryOpts(opts, jail),
+        retryPromptFor: retryFor,
+        validate: (raw) => {
+          const content = stripOuterFence(raw);
+          const result = validate(content);
+          return result.ok ? { ok: true, content } : result;
+        },
+      });
+    } catch (err) {
+      opts.log?.(`[${stage}] failed in ${elapsedSeconds(t0)}s: ${errorMessage(err)}`);
+      throw err;
+    }
+    opts.log?.(`[${stage}] done in ${elapsedSeconds(t0)}s`);
     writeOutFile(opts.outFile, checked.content);
     emit(streams.stdout, checked.content);
     return { exitCode: 0, output: checked.content };
@@ -423,20 +436,29 @@ export async function runReviewStage(opts) {
       tools: jail.tools,
     });
     const queryFn = resolveQueryFn(opts);
-    const checked = await queryValidated({
-      stage: "review",
-      queryFn,
-      model: opts.preset.reviewer,
-      prompt,
-      queryOpts: buildQueryOpts(opts, jail),
-      retryPromptFor: buildReviewFormatRetryPrompt,
-      validate: (raw) => {
-        const parsed = parseVerdict(raw);
-        return parsed.ok
-          ? { ok: true, verdict: parsed.verdict, note: parsed.note }
-          : parsed;
-      },
-    });
+    opts.log?.(`[review] ${opts.preset.reviewer.name} started`);
+    const t0 = Date.now();
+    let checked;
+    try {
+      checked = await queryValidated({
+        stage: "review",
+        queryFn,
+        model: opts.preset.reviewer,
+        prompt,
+        queryOpts: buildQueryOpts(opts, jail),
+        retryPromptFor: buildReviewFormatRetryPrompt,
+        validate: (raw) => {
+          const parsed = parseVerdict(raw);
+          return parsed.ok
+            ? { ok: true, verdict: parsed.verdict, note: parsed.note }
+            : parsed;
+        },
+      });
+    } catch (err) {
+      opts.log?.(`[review] failed in ${elapsedSeconds(t0)}s: ${errorMessage(err)}`);
+      throw err;
+    }
+    opts.log?.(`[review] done in ${elapsedSeconds(t0)}s`);
     emit(streams.stderr, checked.note);
     const json = JSON.stringify(checked.verdict, null, 2);
     emit(streams.stdout, json);

@@ -46,6 +46,71 @@ const SAMPLE_VERDICT = (sourcesLine) =>
     sourcesLine,
   ].join("\n");
 
+function makeMockCallModel({ sourceModels = [] } = {}) {
+  const stats = { activeCalls: 0, maxConcurrentPhase1: 0 };
+
+  const callModelFn = async (modelSpec, prompt) => {
+    const isPhase3 = prompt.includes("## Where the Council Agrees");
+    const isPhase2 =
+      !isPhase3 && prompt.includes("Response A") && prompt.includes('"scores"');
+
+    if (!isPhase2 && !isPhase3) {
+      stats.activeCalls += 1;
+      stats.maxConcurrentPhase1 = Math.max(
+        stats.maxConcurrentPhase1,
+        stats.activeCalls
+      );
+      await new Promise((r) => setTimeout(r, 15));
+      stats.activeCalls -= 1;
+      return {
+        ok: true,
+        text: `Opinion from ${modelSpec.name}: propose event-driven JSONL pipeline.`,
+        tokensIn: 100,
+        tokensOut: 200,
+        latencyMs: 25,
+        error: null,
+      };
+    }
+
+    if (isPhase2) {
+      // Extract all Response <letter> entries from prompt and score every
+      // letter (including self!)
+      const letters = [...prompt.matchAll(/###?\s*Response\s+([A-Z])\b/g)].map(
+        (m) => m[1]
+      );
+      const scores = {};
+      for (const letter of letters) {
+        scores[letter] = { accuracy: 8, insight: 9 };
+      }
+      // Pick letter A so one reviewer picks itself (-> null) and others pick
+      // A's owner
+      const reviewJson = JSON.stringify({ scores, strongest: "A" });
+      return {
+        ok: true,
+        text: `Critique by ${modelSpec.name}: solid trade-offs.\n\`\`\`json\n${reviewJson}\n\`\`\``,
+        tokensIn: 300,
+        tokensOut: 120,
+        latencyMs: 30,
+        error: null,
+      };
+    }
+
+    // Phase 3 Chairman synthesis
+    return {
+      ok: true,
+      text: SAMPLE_VERDICT(
+        `- Synthesized by ${modelSpec.name} drawing on ${sourceModels.join(", ")}.`
+      ),
+      tokensIn: 500,
+      tokensOut: 350,
+      latencyMs: 40,
+      error: null,
+    };
+  };
+
+  return { callModelFn, stats };
+}
+
 test("prompts & parseReviewScores: fenced/bare JSON extraction, clamping 1..10, dropping ownLetter, missing JSON safety", () => {
   const opPrompt = buildOpinionPrompt("Should we use SQLite or JSONL?", 4);
   assert.match(opPrompt, /Should we use SQLite or JSONL\?/);
@@ -250,80 +315,28 @@ test("runCouncil: 3-model hosted (parallel Phase 1, Phase 2 peer review, self-sc
     const balancedPreset = resolvePreset(cfg, "balanced");
 
     // Track concurrency in Phase 1 to prove parallel dispatch
-    let activeCalls = 0;
-    let maxConcurrentPhase1 = 0;
-
-    const makeMockCallModel = () => async (modelSpec, prompt) => {
-      const isPhase3 = prompt.includes("## Where the Council Agrees");
-      const isPhase2 =
-        !isPhase3 && prompt.includes("Response A") && prompt.includes('"scores"');
-
-      if (!isPhase2 && !isPhase3) {
-        activeCalls += 1;
-        maxConcurrentPhase1 = Math.max(maxConcurrentPhase1, activeCalls);
-        await new Promise((r) => setTimeout(r, 15));
-        activeCalls -= 1;
-        return {
-          ok: true,
-          text: `Opinion from ${modelSpec.name}: propose event-driven JSONL pipeline.`,
-          tokensIn: 100,
-          tokensOut: 200,
-          latencyMs: 25,
-          error: null,
-        };
-      }
-
-      if (isPhase2) {
-        // Extract all Response <letter> entries from prompt and score every letter (including self!)
-        const letters = [...prompt.matchAll(/###?\s*Response\s+([A-Z])\b/g)].map(
-          (m) => m[1]
-        );
-        const scores = {};
-        for (const letter of letters) {
-          scores[letter] = { accuracy: 8, insight: 9 };
-        }
-        // Pick letter A so one reviewer picks itself (-> null) and others pick A's owner
-        const reviewJson = JSON.stringify({ scores, strongest: "A" });
-        return {
-          ok: true,
-          text: `Critique by ${modelSpec.name}: solid trade-offs.\n\`\`\`json\n${reviewJson}\n\`\`\``,
-          tokensIn: 300,
-          tokensOut: 120,
-          latencyMs: 30,
-          error: null,
-        };
-      }
-
-      // Phase 3 Chairman synthesis
-      return {
-        ok: true,
-        text: SAMPLE_VERDICT(
-          `- Synthesized by ${modelSpec.name} drawing on ${hostedPreset.models
-            .map((m) => m.name)
-            .join(", ")} and ${balancedPreset.models.map((m) => m.name).join(", ")}.`
-        ),
-        tokensIn: 500,
-        tokensOut: 350,
-        latencyMs: 40,
-        error: null,
-      };
-    };
+    const mock = makeMockCallModel({
+      sourceModels: [
+        ...hostedPreset.models.map((m) => m.name),
+        ...balancedPreset.models.map((m) => m.name),
+      ],
+    });
 
     // Run 3 consecutive `hosted` sessions to verify rotation across all 3 models
     const chairmen = [];
     for (let i = 0; i < 3; i++) {
-      maxConcurrentPhase1 = 0;
+      mock.stats.maxConcurrentPhase1 = 0;
       const res = await runCouncil({
         query: `Hosted architecture question #${i + 1}`,
         preset: hostedPreset,
         dataRoot,
         apiKey: "test-key",
         baseUrl: "https://api.enmaas.devshift.net",
-        callModelFn: makeMockCallModel(),
+        callModelFn: mock.callModelFn,
       });
 
       assert.equal(
-        maxConcurrentPhase1,
+        mock.stats.maxConcurrentPhase1,
         3,
         "All 3 hosted models must run concurrently in Phase 1"
       );
@@ -395,17 +408,17 @@ test("runCouncil: 3-model hosted (parallel Phase 1, Phase 2 peer review, self-sc
     );
 
     // Run 4-model `balanced` preset
-    maxConcurrentPhase1 = 0;
+    mock.stats.maxConcurrentPhase1 = 0;
     const balancedRes = await runCouncil({
       query: "Balanced 4-model architecture tradeoff",
       preset: balancedPreset,
       dataRoot,
       apiKey: "test-key",
       baseUrl: "https://api.enmaas.devshift.net",
-      callModelFn: makeMockCallModel(),
+      callModelFn: mock.callModelFn,
     });
     assert.equal(
-      maxConcurrentPhase1,
+      mock.stats.maxConcurrentPhase1,
       4,
       "All 4 balanced models must run concurrently in Phase 1"
     );
@@ -694,6 +707,140 @@ test("runCouncil: Phase 1/Phase 3 Chairman fallback, 2-survivor review skip, and
         assert.match(err.message, /Request timed out after 600000ms/);
         return true;
       }
+    );
+  } finally {
+    rmSync(dataRoot, { recursive: true, force: true });
+  }
+});
+
+test("runCouncil emits per-model progress events with timings and phase summaries", async () => {
+  const dataRoot = mkdtempSync(join(tmpdir(), "ok-council-progress-"));
+  try {
+    const cfg = loadConfig({ dataRoot, env: {} });
+    const hostedPreset = resolvePreset(cfg, "hosted");
+    const mock = makeMockCallModel({
+      sourceModels: hostedPreset.models.map((m) => m.name),
+    });
+    const events = [];
+
+    await runCouncil({
+      query: "Does the council narrate progress?",
+      preset: hostedPreset,
+      dataRoot,
+      apiKey: "test-key",
+      baseUrl: "https://api.enmaas.devshift.net",
+      callModelFn: mock.callModelFn,
+      onProgress: (m) => events.push(m),
+    });
+
+    const startedPhase1 = events.filter((m) =>
+      /^Phase 1: .+ started$/.test(m)
+    );
+    assert.equal(
+      startedPhase1.length,
+      3,
+      "one started line per preset model"
+    );
+    const donePhase1 = events.filter((m) =>
+      /^Phase 1: .+ done in \d+s$/.test(m)
+    );
+    assert.equal(donePhase1.length, 3);
+    assert.ok(
+      events.some((m) =>
+        /^Phase 1: complete — 3\/3 healthy in \d+(s|m\d+s)$/.test(m)
+      )
+    );
+
+    const startedPhase2 = events.filter((m) =>
+      /^Phase 2: .+ started$/.test(m)
+    );
+    assert.equal(startedPhase2.length, 3);
+    const donePhase2 = events.filter((m) =>
+      /^Phase 2: .+ done in \d+s$/.test(m)
+    );
+    assert.equal(donePhase2.length, 3);
+    assert.ok(
+      events.some((m) => /^Phase 2: complete in \d+(s|m\d+s)$/.test(m))
+    );
+
+    assert.ok(events.some((m) => /^Phase 3: .+ started$/.test(m)));
+    assert.ok(
+      events.some((m) => /^Phase 3: Chairman .+ done in \d+s$/.test(m))
+    );
+    assert.ok(
+      events.some((m) => /^Phase 3: complete in \d+(s|m\d+s)$/.test(m))
+    );
+  } finally {
+    rmSync(dataRoot, { recursive: true, force: true });
+  }
+});
+
+test("runCouncil reports a failing model and a failing chairman with timings", async () => {
+  const dataRoot = mkdtempSync(join(tmpdir(), "ok-council-progress-fail-"));
+  try {
+    const cfg = loadConfig({ dataRoot, env: {} });
+    const hostedPreset = resolvePreset(cfg, "hosted");
+    const mock = makeMockCallModel({
+      sourceModels: hostedPreset.models.map((m) => m.name),
+    });
+    const events = [];
+
+    await runCouncil({
+      query: "Does the council report failures with timings?",
+      preset: hostedPreset,
+      dataRoot,
+      apiKey: "test-key",
+      baseUrl: "https://api.enmaas.devshift.net",
+      callModelFn: async (modelSpec, prompt) => {
+        const isPhase3 = prompt.includes("## Where the Council Agrees");
+        const isPhase2 =
+          !isPhase3 &&
+          prompt.includes("Response A") &&
+          prompt.includes('"scores"');
+
+        if (!isPhase2 && !isPhase3 && modelSpec.name === "inkling-2-small") {
+          return {
+            ok: false,
+            text: "",
+            tokensIn: null,
+            tokensOut: null,
+            latencyMs: 50,
+            error: "HTTP 503: upstream overloaded",
+          };
+        }
+        if (isPhase3 && modelSpec.name === "muse-spark-open") {
+          return {
+            ok: false,
+            text: "",
+            tokensIn: null,
+            tokensOut: null,
+            latencyMs: 40,
+            error: "Request timed out after 600000ms",
+          };
+        }
+        return mock.callModelFn(modelSpec, prompt);
+      },
+      onProgress: (m) => events.push(m),
+    });
+
+    assert.ok(
+      events.some(
+        (m) =>
+          /failed in \d+s: /.test(m) &&
+          m.includes("HTTP 503: upstream overloaded")
+      ),
+      `Expected a Phase-1 failure line with reason, got: ${events.join(" | ")}`
+    );
+    assert.ok(
+      events.some((m) => /^Phase 3: Chairman .+ failed in \d+s$/.test(m)),
+      `Expected a Phase-3 chairman failure line, got: ${events.join(" | ")}`
+    );
+    // The next healthy candidate still synthesizes and the phase completes.
+    assert.ok(
+      events.some((m) => /^Phase 3: Chairman .+ done in \d+s$/.test(m))
+    );
+    assert.ok(
+      events.some((m) => /^Phase 3: complete in \d+(s|m\d+s)$/.test(m))
     );
   } finally {
     rmSync(dataRoot, { recursive: true, force: true });

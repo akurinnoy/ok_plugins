@@ -52,8 +52,8 @@ timeout 1200 node "<plugin-root>/scripts/council.mjs" benchmark-chairman --run <
 ```
 
 **Harness-specific execution rule:**
-- **Claude Code (`Bash` tool):** Set `run_in_background: true` and wait for the completion notification without polling.
-- **OpenCode v2 (`shell` tool):** Set `background: true` (and `timeout: 1200000`) and wait for `<background-result>` without polling.
+- **Claude Code (`Bash` tool):** Set `run_in_background: true` and wait for the completion notification.
+- **OpenCode v2 (`shell` tool):** Set `background: true` (and `timeout: 1200000`) and wait for `<background-result>`.
 - **Codex CLI (`shell` / `exec_command`):** Pass `timeout_ms: 1200000`.
 
 Results are appended to `${OK_COUNCIL_HOME:-${OK_PLUGINS_HOME:-$HOME/.ok-plugins}/ok-council}/logs/chairman-benchmarks.jsonl` and rendered as a ranked leaderboard on `stdout`.

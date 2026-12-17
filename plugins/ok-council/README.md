@@ -138,7 +138,7 @@ You can pick a preset per prompt with flags, describe it in natural language, or
      @ok-council --hosted Should we cache token lookups in memory or Redis?
      @ok-council --frontier Should we split the operator into two controllers?
      ```
-   - Supported per-run flags: `--hosted`, `--balanced` (default), `--frontier`, `--no-review` (skips Phase-2 peer review), and `--chairman <model-name|rotate>`.
+   - Supported per-run flags: `--hosted`, `--balanced` (default), `--frontier`, `--no-review` (skips Phase-2 peer review), `--chairman <model-name|rotate>`, and `--progress-file <path>`.
 
 2. **Natural language (without slash/`@` commands):**
    - *"council this (hosted only): ..."* / *"порадься з радою тільки на хостед моделях: ..."* -> `hosted`
@@ -170,7 +170,12 @@ node plugins/ok-council/scripts/council.mjs stats --preset frontier
 # Blind-benchmark all models in a preset as Phase-3 Chairman on recent runs
 node plugins/ok-council/scripts/council.mjs benchmark-chairman --last 3 --preset balanced
 node plugins/ok-council/scripts/council.mjs benchmark-chairman --run council-1765710000000-a1b2c3
+
+# Mirror timestamped progress events to a file while the run is in flight
+node plugins/ok-council/scripts/council.mjs run --preset balanced --query "..." --progress-file /tmp/ok-council-progress.log
 ```
+
+**Progress:** `run` narrates each phase and model call on stderr; `--progress-file <path>` mirrors the same events to a file, one `<ISO timestamp> <message>` line per event, and the `ok-council` skill tails it to relay live status in chat.
 
 ## Configuration (`~/.ok-plugins/ok-council/config.json`)
 
@@ -183,7 +188,7 @@ On first run the plugin writes a commented template to `~/.ok-plugins/ok-council
 // Regenerate with: node scripts/council.mjs config reset
 {
   // "defaultPreset": "balanced",
-  "$generatedBy": "ok-council@2.1.0"
+  "$generatedBy": "ok-council@2.3.0"
 }
 ```
 
@@ -192,7 +197,7 @@ To change the default preset, uncomment the single `"defaultPreset"` line and se
 ```jsonc
 {
   "defaultPreset": "frontier",
-  "$generatedBy": "ok-council@2.1.0"
+  "$generatedBy": "ok-council@2.3.0"
 }
 ```
 

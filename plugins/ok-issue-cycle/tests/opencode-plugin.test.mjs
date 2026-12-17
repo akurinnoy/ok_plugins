@@ -285,7 +285,7 @@ test("plugin.setup registers ok-issue-cycle with valid metadata, workflow invari
   );
   assert.match(
     readFileSync(join(tmpHome, "config.json"), "utf8"),
-    /"\$generatedBy": "ok-issue-cycle@2\.1\.0"/
+    /"\$generatedBy": "ok-issue-cycle@2\.2\.0"/
   );
 
   // Verify draft.add throwing on a real registered skill logs and resolves cleanly
@@ -327,18 +327,18 @@ test("manifests, marketplace registration, frontmatter single-line description, 
   const rootReadme = readFileSync(join(REPO_ROOT, "README.md"), "utf8");
 
   assert.equal(pkg.name, "ok-issue-cycle");
-  assert.equal(pkg.version, "2.1.0");
+  assert.equal(pkg.version, "2.2.0");
   assert.equal(pkg.type, "module");
   assert.equal(pkg.main, "index.js");
   assert.equal(pkg.dependencies, undefined);
   assert.equal(pkg.devDependencies, undefined);
 
   assert.equal(claudeManifest.name, "ok-issue-cycle");
-  assert.equal(claudeManifest.version, "2.1.0");
+  assert.equal(claudeManifest.version, "2.2.0");
   assert.ok(typeof claudeManifest.description === "string" && claudeManifest.description.length > 10);
 
   assert.equal(codexManifest.name, "ok-issue-cycle");
-  assert.equal(codexManifest.version, "2.1.0");
+  assert.equal(codexManifest.version, "2.2.0");
   assert.equal(codexManifest.skills, "./skills/");
   assert.deepEqual(codexManifest.hooks, {});
 

@@ -39,6 +39,10 @@ const VALID_CLAIM_VERDICTS = new Set([
   "UNSUPPORTED",
 ]);
 
+function elapsedSeconds(t0) {
+  return Math.round((Date.now() - t0) / 1000);
+}
+
 function readOptionalFile(filePath) {
   if (!filePath || !existsSync(filePath)) {
     return "";
@@ -321,6 +325,7 @@ function countDraftSections(markdown) {
 }
 
 export async function runSummaryStage(ctx) {
+  const t0 = Date.now();
   const paths = resolvePaths(ctx);
   mkdirSync(paths.repoDir, { recursive: true });
   const queryFn = getQueryFn(ctx);
@@ -340,7 +345,7 @@ export async function runSummaryStage(ctx) {
   const cachedUser = readOptionalFile(join(paths.dataRoot, ".github-user")).trim();
   const githubUser = ctx.githubUser ?? (cachedUser || null);
 
-  ctx.logFn?.("Running summary stage...");
+  ctx.logFn?.("[summary] started");
 
   const authorLogin = String(metadata?.author?.login ?? "").trim();
   const fallbackPerspective =
@@ -381,6 +386,8 @@ export async function runSummaryStage(ctx) {
     ctx.flags
   );
 
+  ctx.logFn?.(`[summary] done in ${elapsedSeconds(t0)}s`);
+
   return { filePath: paths.summaryPath, perspective, scope };
 }
 
@@ -411,13 +418,35 @@ export async function runReviewStage(ctx) {
   });
 
   const reviewers = ctx.preset.reviewers;
+  const reviewT0 = Date.now();
   const settledResults = await Promise.allSettled(
     reviewers.map((spec) =>
-      Promise.resolve().then(() =>
-        queryFn(spec, prompt, { stage: "review", toolExecutor })
-      )
+      Promise.resolve().then(async () => {
+        ctx.logFn?.(`[review] ${spec.name} started`);
+        const t0 = Date.now();
+        try {
+          const res = await queryFn(spec, prompt, { stage: "review", toolExecutor });
+          const secs = elapsedSeconds(t0);
+          if (res?.ok && typeof res.content === "string" && res.content.trim().length > 0) {
+            ctx.logFn?.(`[review] ${spec.name} done in ${secs}s`);
+          } else {
+            ctx.logFn?.(
+              `[review] ${spec.name} failed in ${secs}s: ${res?.error || "empty response"}`
+            );
+          }
+          return res;
+        } catch (err) {
+          ctx.logFn?.(
+            `[review] ${spec.name} failed in ${elapsedSeconds(t0)}s: ${
+              err?.message ?? String(err)
+            }`
+          );
+          throw err;
+        }
+      })
     )
   );
+  ctx.logFn?.(`[review] done in ${elapsedSeconds(reviewT0)}s`);
 
   const succeeded = [];
   const errors = [];
@@ -456,6 +485,8 @@ export async function runReviewStage(ctx) {
 
   if (succeeded.length >= 2) {
     let reconcileRes = null;
+    ctx.logFn?.("[reconcile] started");
+    const reconcileT0 = Date.now();
     try {
       reconcileRes = await queryFn(
         ctx.preset.synthesis,
@@ -466,6 +497,7 @@ export async function runReviewStage(ctx) {
       reconcileFailure = `reconcile threw: ${err?.message ?? String(err)}`;
     }
     if (reconcileRes?.ok && reconcileRes.content.trim().length > 0) {
+      ctx.logFn?.(`[reconcile] done in ${elapsedSeconds(reconcileT0)}s`);
       finalRaw = reconcileRes.content;
     } else {
       degraded = true;
@@ -499,12 +531,14 @@ export async function runReviewStage(ctx) {
 }
 
 export async function runDeepReviewStage(ctx) {
+  const t0 = Date.now();
   const paths = resolvePaths(ctx);
   if (!existsSync(paths.reviewPath)) {
     throw new Error(
       `Prerequisite missing: ${paths.reviewPath} does not exist. Run standard review first.`
     );
   }
+  ctx.logFn?.("[deep-review] started");
   const queryFn = getQueryFn(ctx);
   const toolExecutor = buildStageToolExecutor(ctx, paths.repoDir);
   const checkoutsMd = ctx.checkouts?.checkDir
@@ -532,10 +566,12 @@ export async function runDeepReviewStage(ctx) {
   }
 
   writeFileSync(paths.deepReviewPath, `${res.content.trim()}\n`, "utf8");
+  ctx.logFn?.(`[deep-review] done in ${elapsedSeconds(t0)}s`);
   return { filePath: paths.deepReviewPath };
 }
 
 export async function runImpactStage(ctx) {
+  const t0 = Date.now();
   const paths = resolvePaths(ctx);
   if (!existsSync(paths.reviewPath)) {
     throw new Error(
@@ -553,6 +589,7 @@ export async function runImpactStage(ctx) {
     return { filePath: paths.impactPath, skippedDocsOnly: true };
   }
 
+  ctx.logFn?.("[impact] started");
   const queryFn = getQueryFn(ctx);
   const toolExecutor = buildStageToolExecutor(ctx, paths.repoDir);
   const checkoutsMd = ctx.checkouts?.checkDir
@@ -580,16 +617,19 @@ export async function runImpactStage(ctx) {
   }
 
   writeFileSync(paths.impactPath, `${res.content.trim()}\n`, "utf8");
+  ctx.logFn?.(`[impact] done in ${elapsedSeconds(t0)}s`);
   return { filePath: paths.impactPath, skippedDocsOnly: false };
 }
 
 export async function runDraftStage(ctx) {
+  const t0 = Date.now();
   const paths = resolvePaths(ctx);
   if (!existsSync(paths.reviewPath)) {
     throw new Error(
       `Prerequisite missing: ${paths.reviewPath} does not exist. Run standard review first.`
     );
   }
+  ctx.logFn?.("[draft] started");
   const queryFn = getQueryFn(ctx);
   const commentBudget =
     ctx.flags?.budget ?? ctx.config?.commentBudget ?? DEFAULT_COMMENT_BUDGET;
@@ -623,6 +663,7 @@ export async function runDraftStage(ctx) {
   writeFileSync(paths.commentPath, cleaned ? `${cleaned}\n` : "", "utf8");
 
   const fallbackCounts = countDraftSections(cleaned);
+  ctx.logFn?.(`[draft] done in ${elapsedSeconds(t0)}s`);
   return {
     filePath: paths.commentPath,
     inlineComments: Number(data?.inlineComments ?? fallbackCounts.inlineComments),
@@ -674,6 +715,7 @@ function renderFactCheckReport(pr, verifiedClaims, counts, applyNote) {
 }
 
 export async function runFactCheckStage(ctx) {
+  const t0 = Date.now();
   const paths = resolvePaths(ctx);
   if (ctx.flags?.noFactCheck) {
     return {
@@ -710,6 +752,7 @@ export async function runFactCheckStage(ctx) {
   copyFileSync(paths.commentPath, paths.commentPrecheckPath);
   const commentDraftText = readFileSync(paths.commentPath, "utf8");
   const queryFn = getQueryFn(ctx);
+  ctx.logFn?.("[fact-check] started");
 
   const splitRes = await queryFn(
     ctx.preset.mechanical,
@@ -722,6 +765,8 @@ export async function runFactCheckStage(ctx) {
     : Array.isArray(splitPayload?.claims)
       ? splitPayload.claims
       : [];
+
+  ctx.logFn?.(`[fact-check] split ${rawClaims.length} claims`);
 
   if (!splitRes.ok || rawClaims.length === 0) {
     const counts = { claimsTotal: 0, confirmed: 0, corrected: 0, dropped: 0, needHuman: 0 };
@@ -764,6 +809,10 @@ export async function runFactCheckStage(ctx) {
       const verifierSpec = isCodeClaim
         ? ctx.preset.verifyCode
         : ctx.preset.mechanical;
+
+      ctx.logFn?.(
+        `[fact-check] verifying claim ${idx + 1}/${rawClaims.length}...`
+      );
 
       let res;
       try {
@@ -918,6 +967,8 @@ export async function runFactCheckStage(ctx) {
     "utf8"
   );
 
+  ctx.logFn?.(`[fact-check] done in ${elapsedSeconds(t0)}s`);
+
   return {
     skipped: false,
     ...counts,
@@ -1066,6 +1117,7 @@ async function fetchRepoContextViaGh(repo, execFn = defaultExecFn) {
 }
 
 export async function runLearnRepoStage(ctx) {
+  const t0 = Date.now();
   const paths = resolvePaths(ctx);
   mkdirSync(paths.repoDir, { recursive: true });
   const repo = ctx.repo ?? { owner: ctx.pr.owner, repo: ctx.pr.repo };
@@ -1092,6 +1144,8 @@ export async function runLearnRepoStage(ctx) {
   if (!res.ok) {
     throw new Error(`Learn-repo stage failed (${res.model}): ${res.error}`);
   }
+
+  ctx.logFn?.(`[learn-repo] done in ${elapsedSeconds(t0)}s`);
 
   const content = `${res.content.trim()}\n`;
 

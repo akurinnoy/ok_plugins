@@ -58,14 +58,21 @@ timeout 30 node "<skill-dir>/../../scripts/pr-review.mjs" presets
 
 Multi-stage pipelines (`run`, `review`, `deep-review`, `impact`, `draft`) stream multiple EnMaaS tool-calling rounds and take several minutes — exceeding default 120-second harness tool timeouts.
 
+Each CLI invocation re-creates its progress file (a pre-existing file is truncated), so use a fresh `<progress-path>` per invocation: before each command, run a foreground `mktemp "${TMPDIR:-/tmp}/ok-pr-review-progress.XXXXXX"` call and keep its output as that invocation's `<progress-path>` — or reset `<offset>` to 1 when switching commands on a reused path. Shell variables do not survive into later poll calls, so pass the literal path in every command below:
+
 ```bash
-timeout 900 node "<skill-dir>/../../scripts/pr-review.mjs" run "<pr-ref>" --mix
+timeout 900 node "<skill-dir>/../../scripts/pr-review.mjs" run "<pr-ref>" --mix --progress-file "<progress-path>"
 ```
 
-*(Use `timeout 600` for single stages like `review`, `deep-review`, `impact`, or `draft`, and `timeout 900` for full `run` pipelines.)*
+*(Use `timeout 600` for single stages like `review`, `deep-review`, `impact`, or `draft`, and `timeout 900` for full `run` pipelines. `--progress-file <path>` is accepted by `run`, `summary`, `review`, `deep-review`, `impact`, `draft`, and `learn-repo`.)*
 
 **Mandatory harness execution rules:**
-- **Shell tool timeout / background mode:** Always set the harness shell tool timeout above its 120s default — use **`timeout: 600000`** / **`timeout_ms: 600000`** (10 minutes) for `timeout 600` single stages, or run in background mode (`run_in_background: true` in Claude Code; `background: true` in OpenCode v2 with **`timeout: 900000`** for full `timeout 900` `run` invocations and **`timeout: 600000`** for `timeout 600` single stages) and wait for completion without polling — so the harness does not terminate `pr-review.mjs` prematurely.
+- **Background mode is required for live narration:** launch every `pr-review.mjs` invocation as a harness background task. A long-timeout foreground wait (`timeout: 900000` / `timeout_ms: 900000` for `run`, `600000` for single stages) still works but runs without narration — nothing is relayed until the command returns.
+- **All harnesses — narrate while it runs:** after launching the invocation, poll roughly every 60 s and relay progress to the user.
+  - **Claude Code (`Bash` tool):** Set `run_in_background: true`, then call `BashOutput` on that background task every ~60 s.
+  - **OpenCode v2 (`shell` tool):** Set `background: true` (and `timeout: 900000` for `run`, `600000` for single stages), then run a foreground `tail -n +<offset> "<progress-path>"` every ~60 s, starting `<offset>` at 1 when each invocation launches and advancing it past the lines already relayed.
+  - **Codex CLI (`shell` / `exec_command`):** Launch the invocation detached in the background — `nohup timeout 900 node "<skill-dir>/../../scripts/pr-review.mjs" run "<pr-ref>" --mix --progress-file "<progress-path>" >"<stdout-out>" 2>&1 & echo $!` (`timeout 600` for single stages) — and remember the PID. Then poll every ~60 s with a foreground `tail -n +<offset> "<progress-path>"`, advancing `<offset>` past the lines already relayed, and detect completion with `kill -0 <pid>`: when it fails, read `"<stdout-out>"` for the command's stdout and continue with Step 4.
+  - Post **at most one short status line per poll**, and only for events that are new since the previous poll (e.g. `review: 2/3 models done, deep-review running`); stay silent when nothing new arrived. Stop polling when the background task (or `kill -0`) reports completion, then continue with Step 4.
 - **Claude Code (`Bash` tool):** Always pass **`dangerouslyDisableSandbox: true`** on every `pr-review.mjs` command that calls `gh`, `git`, or EnMaaS HTTPS endpoints (`run`, `summary`, `review`, `deep-review`, `impact`, `draft`, `learn-repo`, `post`, `submit`), because the sandbox TLS proxy blocks GitHub and EnMaaS certificate verification.
 - **Missing `ENMAAS_API_KEY`:** If `pr-review.mjs` exits non-zero reporting `Missing required environment variable ENMAAS_API_KEY`, stop and ask the user to export `ENMAAS_API_KEY` in their environment.
 

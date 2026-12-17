@@ -52,20 +52,22 @@ Council models have **no live file or tool access** — they only see the prompt
 
 ## Step 4: Execute the Council in a Single Self-Cleaning Background Command
 
-Slow reasoning models (such as `glm-5.3` and `muse-spark-open`) stream tokens over several minutes across three sequential phases, which can exceed default 2-minute or 10-minute foreground tool timeouts. Because shell variables do not persist across separate tool calls, create the `mktemp` file, register an `EXIT` cleanup trap, write the quoted heredoc, and run `council.mjs` **inside one single background invocation**:
+Slow reasoning models (such as `glm-5.3` and `muse-spark-open`) stream tokens over several minutes across three sequential phases, which can exceed default 2-minute or 10-minute foreground tool timeouts. Because shell variables do not persist across separate tool calls, first pick a progress-file path with a foreground `mktemp "${TMPDIR:-/tmp}/ok-council-progress.XXXXXX"` call and keep its output as `<progress-path>`. Then create the `mktemp` query file, register an `EXIT` cleanup trap, write the quoted heredoc, and run `council.mjs` **inside one single background invocation**, passing `<progress-path>` literally (variables do not survive into the later poll calls):
 
 ```bash
 TMP_QUERY="$(mktemp "${TMPDIR:-/tmp}/ok-council-query.XXXXXX")" && trap 'rm -f "$TMP_QUERY"' EXIT
 cat <<'EOF' > "$TMP_QUERY"
 <neutral, self-contained framed question + concise repo context>
 EOF
-timeout 1200 node "<plugin-root>/scripts/council.mjs" run --preset <preset> --query-file "$TMP_QUERY"
+timeout 1200 node "<plugin-root>/scripts/council.mjs" run --preset <preset> --query-file "$TMP_QUERY" --progress-file "<progress-path>"
 ```
 
 **Harness-specific execution rule (mandatory):**
-- **Claude Code (`Bash` tool):** Set `run_in_background: true`. Wait for the background task completion notification — **do NOT poll** in a `sleep` loop.
-- **OpenCode v2 (`shell` tool):** Set `background: true` (and `timeout: 1200000`). Wait for the `<background-result>` notification — **do NOT poll**.
-- **Codex CLI (`shell` / `exec_command`):** Pass `timeout_ms: 1200000` (20 minutes) so the session completes without premature termination.
+- **All harnesses — narrate while it runs:** after launching the background invocation, poll roughly every 60 s and relay progress to the user.
+  - **Claude Code (`Bash` tool):** Set `run_in_background: true`, then call `BashOutput` on that background task every ~60 s.
+  - **OpenCode v2 (`shell` tool):** Set `background: true` (and `timeout: 1200000`), then run a foreground `tail -n +<offset> "<progress-path>"` every ~60 s, advancing `<offset>` past the lines already relayed.
+  - **Codex CLI (`shell` / `exec_command`):** Save the Step 4 block to a temp script (`mktemp`), then launch that script detached in the background — `nohup bash "<script>" >"<stdout-out>" 2>&1 & echo $!` — and remember the printed PID. The script keeps its own `EXIT` trap, so `"$TMP_QUERY"` is deleted only after the council exits. Then run a foreground `tail -n +<offset> "<progress-path>"` every ~60 s, starting `<offset>` at 1 and advancing it past the lines already relayed, and detect completion with `kill -0 <pid>`: when it fails, read `"<stdout-out>"` for the council's stdout and continue with Step 5.
+- Post **at most one short status line per poll**, and only for events that are new since the previous poll (e.g. `Phase 1/3: 2/3 models done`); stay silent when nothing new arrived. Stop polling at the completion notification, then emit the final phase summary and present the verdict as described in Step 5.
 
 If the command exits with code `2` reporting a missing `ENMAAS_API_KEY`, stop and ask the user to export `ENMAAS_API_KEY` in their environment. (The `EXIT` trap automatically deletes `"$TMP_QUERY"` whether `council.mjs` succeeds or fails.)
 

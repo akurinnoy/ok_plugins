@@ -37,6 +37,12 @@ function isHealthyResponse(res) {
   );
 }
 
+function formatDurationMs(ms) {
+  return ms < 60000
+    ? `${Math.round(ms / 1000)}s`
+    : `${Math.floor(ms / 60000)}m${Math.round((ms % 60000) / 1000)}s`;
+}
+
 function renderCouncilMarkdown(record, verdictText) {
   const healthyNames = record.models
     .filter((m) => !m.failed)
@@ -146,27 +152,46 @@ export async function runCouncil(opts = {}) {
   };
 
   // Phase 1: Parallel First Opinions
+  const phase1StartedAt = Date.now();
   onProgress(
     `Phase 1: requesting first opinions from ${preset.models.length} models (${preset.name})...`
   );
   const opinionPrompt = buildOpinionPrompt(query, preset.models.length);
   const phase1Entries = await Promise.all(
     preset.models.map(async (model) => {
+      onProgress(`Phase 1: ${model.name} started`);
+      const t0 = Date.now();
       const res = await callModelFn(model, opinionPrompt, {
         apiKey,
         baseUrl,
         timeoutMs: model.timeoutMs ?? timeoutMs,
       });
+      const secs = Math.round((Date.now() - t0) / 1000);
       recordModelUsage(model.name, res);
+      const healthy = isHealthyResponse(res);
+      if (healthy) {
+        onProgress(`Phase 1: ${model.name} done in ${secs}s`);
+      } else {
+        onProgress(
+          `Phase 1: ${model.name} failed in ${secs}s: ${
+            res?.error || "empty response"
+          }`
+        );
+      }
       return {
         model,
         res,
-        healthy: isHealthyResponse(res),
+        healthy,
       };
     })
   );
 
   const healthyPhase1 = phase1Entries.filter((entry) => entry.healthy);
+  onProgress(
+    `Phase 1: complete — ${healthyPhase1.length}/${
+      preset.models.length
+    } healthy in ${formatDurationMs(Date.now() - phase1StartedAt)}`
+  );
   if (healthyPhase1.length < 2) {
     const diagnostics = phase1Entries
       .map((entry) => {
@@ -214,6 +239,7 @@ export async function runCouncil(opts = {}) {
   const reviewsForChairman = [];
 
   if (shouldRunReview) {
+    const phase2StartedAt = Date.now();
     onProgress(
       `Phase 2: running blind peer review across ${healthyModels.length} models...`
     );
@@ -232,18 +258,34 @@ export async function runCouncil(opts = {}) {
 
     const phase2Entries = await Promise.all(
       healthyModels.map(async (reviewerModel) => {
+        onProgress(`Phase 2: ${reviewerModel.name} started`);
+        const t0 = Date.now();
         const res = await callModelFn(reviewerModel, reviewPrompt, {
           apiKey,
           baseUrl,
           timeoutMs: reviewerModel.timeoutMs ?? timeoutMs,
         });
+        const secs = Math.round((Date.now() - t0) / 1000);
         recordModelUsage(reviewerModel.name, res);
+        const healthy = isHealthyResponse(res);
+        if (healthy) {
+          onProgress(`Phase 2: ${reviewerModel.name} done in ${secs}s`);
+        } else {
+          onProgress(
+            `Phase 2: ${reviewerModel.name} failed in ${secs}s: ${
+              res?.error || "empty response"
+            }`
+          );
+        }
         return {
           model: reviewerModel,
           res,
-          healthy: isHealthyResponse(res),
+          healthy,
         };
       })
+    );
+    onProgress(
+      `Phase 2: complete in ${formatDurationMs(Date.now() - phase2StartedAt)}`
     );
 
     for (const entry of phase2Entries) {
@@ -288,6 +330,7 @@ export async function runCouncil(opts = {}) {
   }
 
   // Phase 3: Chairman Selection & Fallback Synthesis
+  const phase3StartedAt = Date.now();
   const priorRuns = countPresetRuns(dataRoot, preset.name);
   const startIdx = priorRuns % healthyModels.length;
   const rotatedHealthy = [
@@ -335,14 +378,18 @@ export async function runCouncil(opts = {}) {
     onProgress(
       `Phase 3: synthesizing verdict with Chairman ${candidate.name}...`
     );
+    onProgress(`Phase 3: ${candidate.name} started`);
+    const t0 = Date.now();
     const res = await callModelFn(candidate, chairmanPrompt, {
       apiKey,
       baseUrl,
       timeoutMs: candidate.timeoutMs ?? timeoutMs,
     });
+    const secs = Math.round((Date.now() - t0) / 1000);
     recordModelUsage(candidate.name, res);
 
     if (isHealthyResponse(res)) {
+      onProgress(`Phase 3: Chairman ${candidate.name} done in ${secs}s`);
       winningChairman = candidate;
       verdictText = res.text;
       if (idx > 0) {
@@ -351,6 +398,7 @@ export async function runCouncil(opts = {}) {
       break;
     }
 
+    onProgress(`Phase 3: Chairman ${candidate.name} failed in ${secs}s`);
     phase3Failures.push({
       name: candidate.name,
       reason: res?.error || "Empty response in Phase 3 synthesis",
@@ -365,6 +413,10 @@ export async function runCouncil(opts = {}) {
       `Council aborted: all healthy models failed Phase 3 Chairman synthesis:\n${details}`
     );
   }
+
+  onProgress(
+    `Phase 3: complete in ${formatDurationMs(Date.now() - phase3StartedAt)}`
+  );
 
   const chairmanSourceModels = extractSources(
     verdictText,

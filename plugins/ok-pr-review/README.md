@@ -1,6 +1,6 @@
 # ok-pr-review
 
-A zero-dependency multi-harness PR review plugin (`v2.2.0`) for **Claude Code**, **Codex CLI**, and **OpenCode v2**. Runs a deterministic Node.js ESM pipeline over the **EnMaaS HTTP API** with 5 criticality-tiered presets (`default`/`--mix`, `--hosted`, `--anthropic`, `--openai`, `--google`), pinned 3-way read-only git worktree inspection (`pr`, `base`, `main`), voice-styled comment drafting, two-pass adversarial fact-checking, and human-gated GitHub review posting.
+A zero-dependency multi-harness PR review plugin (`v2.3.0`) for **Claude Code**, **Codex CLI**, and **OpenCode v2**. Runs a deterministic Node.js ESM pipeline over the **EnMaaS HTTP API** with 5 criticality-tiered presets (`default`/`--mix`, `--hosted`, `--anthropic`, `--openai`, `--google`), pinned 3-way read-only git worktree inspection (`pr`, `base`, `main`), voice-styled comment drafting, two-pass adversarial fact-checking, and human-gated GitHub review posting.
 
 ## How It Works
 
@@ -155,6 +155,8 @@ Default preset when unspecified: **`default`** (alias: **`--mix`**).
 
 After `run` or `draft`, the skill presents the verdict, finding counts, fact-check summary (`confirmed / corrected / dropped / needHuman`), any `Needs a human decision` or `Dropped for budget` items, and the drafted comments from `{pr}-comment.md` — then **waits for your explicit confirmation** before posting (`pending`, `comment`, `request-changes`, or `approve`).
 
+**Progress:** `run`, `summary`, `review`, `deep-review`, `impact`, `draft`, and `learn-repo` narrate each stage and model call on stderr; `--progress-file <path>` mirrors the same events to a file, one `<ISO timestamp> <message>` line per event, and the `ok-pr-review` skill tails it to relay live status in chat.
+
 ### Direct CLI Commands
 
 ```bash
@@ -183,6 +185,9 @@ node plugins/ok-pr-review/scripts/pr-review.mjs post owner/repo#123 --mode pendi
 
 # Submit an existing pending review
 node plugins/ok-pr-review/scripts/pr-review.mjs submit owner/repo#123 987654321 comment
+
+# Mirror timestamped progress events to a file while the run is in flight
+node plugins/ok-pr-review/scripts/pr-review.mjs run owner/repo#123 --mix --progress-file /tmp/ok-pr-review-progress.log
 ```
 
 ## Configuration (`~/.ok-plugins/ok-pr-review/config.json`)
@@ -196,7 +201,7 @@ On first run the plugin writes a commented template to `~/.ok-plugins/ok-pr-revi
 // Regenerate with: node scripts/pr-review.mjs config reset
 {
   // "defaultPreset": "default",
-  "$generatedBy": "ok-pr-review@2.2.0"
+  "$generatedBy": "ok-pr-review@2.3.0"
 }
 ```
 
@@ -205,7 +210,7 @@ To change the default preset, uncomment the single `"defaultPreset"` line and se
 ```jsonc
 {
   "defaultPreset": "hosted",
-  "$generatedBy": "ok-pr-review@2.2.0"
+  "$generatedBy": "ok-pr-review@2.3.0"
 }
 ```
 
@@ -272,8 +277,8 @@ All review artifacts and cached worktrees are stored under `${OK_PR_REVIEW_HOME:
 
 ```text
 plugins/ok-pr-review/
-├── .claude-plugin/plugin.json         # Claude Code manifest (v2.2.0)
-├── .codex-plugin/plugin.json          # Codex CLI manifest (v2.2.0)
+├── .claude-plugin/plugin.json         # Claude Code manifest (v2.3.0)
+├── .codex-plugin/plugin.json          # Codex CLI manifest (v2.3.0)
 ├── package.json                       # OpenCode v2 ESM package manifest (zero dependencies)
 ├── index.js                           # OpenCode v2 skill registration via ctx.skill.transform
 ├── skills/

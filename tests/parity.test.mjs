@@ -139,6 +139,13 @@ const PARITY_GROUPS = [
       "extractResponsesOutputText",
     ],
   },
+  {
+    name: "progress.mjs shared logger (council, pr-review, issue-cycle)",
+    file: "progress.mjs",
+    plugins: ["ok-council", "ok-pr-review", "ok-issue-cycle"],
+    functions: ["createProgressLogger"],
+    wholeFile: true,
+  },
 ];
 
 for (const group of PARITY_GROUPS) {
@@ -146,18 +153,31 @@ for (const group of PARITY_GROUPS) {
     const sources = new Map(
       group.plugins.map((plugin) => [plugin, readLibFile(plugin, group.file)])
     );
+    const norm = (text, owner) =>
+      group.normalize ? group.normalize(text, owner) : text;
+    const reference = group.plugins[0];
     const mismatches = [];
-    for (const fnName of group.functions) {
-      const reference = group.plugins[0];
-      const expected = extractFunction(sources.get(reference), fnName);
+    if (group.wholeFile) {
+      // Whole-file pin: every byte of the module (imports, header comments,
+      // helpers) must match, not just the extracted function bodies.
+      const expected = norm(sources.get(reference), reference);
       for (const plugin of group.plugins.slice(1)) {
-        const actual = extractFunction(sources.get(plugin), fnName);
-        const norm = (text, owner) =>
-          group.normalize ? group.normalize(text, owner) : text;
-        if (norm(actual, plugin) !== norm(expected, reference)) {
+        if (norm(sources.get(plugin), plugin) !== expected) {
           mismatches.push(
-            `${fnName} in ${plugin}/lib/${group.file} diverged from ${reference}/lib/${group.file}`
+            `${plugin}/lib/${group.file} diverged from ${reference}/lib/${group.file}`
           );
+        }
+      }
+    } else {
+      for (const fnName of group.functions) {
+        const expected = extractFunction(sources.get(reference), fnName);
+        for (const plugin of group.plugins.slice(1)) {
+          const actual = extractFunction(sources.get(plugin), fnName);
+          if (norm(actual, plugin) !== norm(expected, reference)) {
+            mismatches.push(
+              `${fnName} in ${plugin}/lib/${group.file} diverged from ${reference}/lib/${group.file}`
+            );
+          }
         }
       }
     }

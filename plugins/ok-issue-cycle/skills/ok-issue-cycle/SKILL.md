@@ -47,7 +47,12 @@ No Superpowers skill other than `brainstorming` is invoked by this skill: planni
 
 **Cross-harness tool conventions:**
 - **Skill invocation:** Use `Skill({ skill: "<name>", args: "..." })` in Claude Code, `skill({ id: "<bare-name>" })` in OpenCode v2 (carrying arguments in task context), or load/follow the installed `SKILL.md` in Codex CLI.
-- **Command timeouts & sandbox:** Wrap every shell command with `timeout <seconds>` (`timeout 30` for quick `gh`/`git` reads, `timeout 60` for `git push` / `gh pr create`, `timeout 300` for test/lint runs). For commands above 2 minutes (`timeout 300`), also raise the harness shell tool's own timeout parameter (`timeout: 300000` / `timeout_ms: 300000`, or run in background mode) so the harness does not cut off commands at its 120s default. Stage commands (`spec`, `plan`, `review`) can run for several minutes — wrap them in `timeout 900` and run them in background mode (or with the harness timeout raised to `900000`). In Claude Code's sandbox, pass `dangerouslyDisableSandbox: true` on `gh` and `git push` commands.
+- **Command timeouts & sandbox:** Wrap every shell command with `timeout <seconds>` (`timeout 30` for quick `gh`/`git` reads, `timeout 60` for `git push` / `gh pr create`, `timeout 300` for test/lint runs). For commands above 2 minutes (`timeout 300`), also raise the harness shell tool's own timeout parameter (`timeout: 300000` / `timeout_ms: 300000`, or run it as a harness background task) so the harness does not cut off commands at its 120s default. In Claude Code's sandbox, pass `dangerouslyDisableSandbox: true` on `gh` and `git push` commands.
+- **Stage progress narration:** Stage commands (`spec`, `plan`, `review`) can run for several minutes. Each stage invocation is a separate CLI process that creates its progress file fresh (a pre-existing file is truncated), so pick a new path per stage: before each stage command, run a foreground `mktemp "${TMPDIR:-/tmp}/ok-issue-cycle-progress.XXXXXX"` and keep its output as that stage's `<progress-path>`; shell variables do not survive across separate tool calls, so pass the literal path in every command below. Then wrap each stage command in `timeout 900`, pass `--progress-file "<progress-path>"`, launch it as a harness background task, and narrate while it runs by polling roughly every 60 s:
+  - **Claude Code (`Bash` tool):** Set `run_in_background: true`, then call `BashOutput` on that background task every ~60 s.
+  - **OpenCode v2 (`shell` tool):** Set `background: true` (and `timeout: 900000`), then run a foreground `tail -n +<offset> "<progress-path>"` every ~60 s, starting `<offset>` at 1 when each stage starts and advancing it past the lines already relayed — if you reuse a path from an earlier stage, reset `<offset>` to 1, because the CLI truncates the file.
+  - **Codex CLI (`shell` / `exec_command`):** Launch each stage detached in the background — `nohup timeout 900 node <plugin-root>/scripts/issue-cycle.mjs <subcommand> ... --progress-file "<progress-path>" >"<stdout-out>" 2>&1 & echo $!` — and remember the printed PID. Then run a foreground `tail -n +<offset> "<progress-path>"` every ~60 s, starting `<offset>` at 1 on a fresh path (or resetting it to 1 when the path is reused), advancing it past the lines already relayed, and detect completion with `kill -0 <pid>`: when it fails, read `"<stdout-out>"` for the stage's stdout and apply the exit-code rules above.
+  - Post **at most one short status line per poll**, and only for events that are new since the previous poll (e.g. `plan: glm-5.3 started`, `review: done in 92s`); stay silent when nothing new arrived. Stop polling at the completion notification, then apply the exit-code rules above.
 - **Git worktrees:** Check `git worktree list --porcelain` first and reuse any existing worktree for `issue-<N>-<topic-slug>`. Otherwise create an isolated worktree on branch `issue-<N>-<topic-slug>` using the active harness's worktree mechanism (`EnterWorktree` in Claude Code, `tools.opencode.worktree_create` + `tools.opencode.session.move` in OpenCode v2, or `git worktree add` following `using-git-worktrees` and the user's `CLAUDE.md` / `AGENTS.md` rules). For any other repo touched during the cycle, create the same branch before its first commit. Never commit to `main` or the default branch.
 
 ## Implementer Dispatch Table
@@ -120,7 +125,7 @@ Choose the council's preset with this routing rule:
 - Else, the active preset is `hosted` → run the council with its `hosted` preset.
 - Else (`anthropic`, `openai`, `google`) → run the council with its **default** preset and print one note: `Council runs its default preset: the "<name>" preset has no council equivalent (a single-vendor council would defeat cross-family deliberation).`
 
-Invoke the `ok-council` skill and hand it the chosen council preset by name as its own preset selection (council's CLI form is `council.mjs run --preset <council-preset>`), forwarding `--chairman` and `--no-review` unchanged when given.
+Invoke the `ok-council` skill and hand it the chosen council preset by name as its own preset selection (council's CLI form is `council.mjs run --preset <council-preset>`), forwarding `--chairman` and `--no-review` unchanged when given. The delegated `ok-council` run narrates its own progress — relay those updates to the user as they arrive; the GATE 1 flow below is unchanged.
 
 Present the council verdict to the user, and save the presented verdict text (captured from your own context — never read from ok-council's private storage layout) as `<run-dir>/verdict.md`.
 
@@ -154,7 +159,7 @@ In council mode, after GATE 1 (`proceed`):
 2. Create the spec's parent directory, then run the `spec` stage. The CLI writes `<spec-path>` itself (and echoes it to stdout) and never creates parent directories, so a missing parent exits `2` with nothing written:
    ```bash
    timeout 30 mkdir -p "$(dirname "<spec-path>")"
-   timeout 900 node <plugin-root>/scripts/issue-cycle.mjs spec --repo <worktree-path> --issue <run-dir>/issue.json --verdict <run-dir>/verdict.md --out <spec-path> [--preset <name>]
+   timeout 900 node <plugin-root>/scripts/issue-cycle.mjs spec --repo <worktree-path> --issue <run-dir>/issue.json --verdict <run-dir>/verdict.md --out <spec-path> [--preset <name>] --progress-file "<progress-path>"
    ```
    Forward `--preset <name>` only when it was passed explicitly; otherwise the CLI applies the same config/default resolution Phase 0 reported. Handle exit codes `2` / `3` as described under Prerequisites. This write is performed by the CLI, so it is exempt from the "delegate file writes to subagents" rule.
 3. If `<spec-path>` is not gitignored (`! git check-ignore -q "<spec-path>"`), stage and commit it by path with DCO sign-off:
@@ -171,7 +176,7 @@ In council mode, after GATE 1 (`proceed`):
 2. Create the plan's parent directory, then run the `plan` stage with exactly one source flag — `--spec <spec-path>` (council and brainstorming routes) or `--issue <run-dir>/issue.json` (`simple` / `--skip-design` routes):
    ```bash
    timeout 30 mkdir -p "$(dirname "<plan-path>")"
-   timeout 900 node <plugin-root>/scripts/issue-cycle.mjs plan --repo <worktree-path> (--spec <spec-path> | --issue <run-dir>/issue.json) --out <plan-path> [--preset <name>]
+   timeout 900 node <plugin-root>/scripts/issue-cycle.mjs plan --repo <worktree-path> (--spec <spec-path> | --issue <run-dir>/issue.json) --out <plan-path> [--preset <name>] --progress-file "<progress-path>"
    ```
    Forward `--preset <name>` only when it was passed explicitly. The CLI writes `<plan-path>` itself, validates the plan's structure (`### Task N` sections, `- [ ]` checkboxes, failing-test-first steps, `git commit -s` steps), and never creates parent directories.
 3. Read `<plan-path>`. If the spec has a `Runtime Wiring` section (or runtime wiring is implied by the issue), confirm the plan contains an explicit task for every wiring item (env var exports, config/hook/plugin registrations, startup scripts, pipeline/dispatch changes) — these are required tasks, not follow-up work. If any item has no task, dispatch a fix subagent to append the missing tasks (each following strict TDD and ending in `git commit -s`).
@@ -192,7 +197,7 @@ For each task:
    - An affected worktree with uncommitted changes (with or without new commits): the implementer broke the commit rule — have a fix subagent commit them with `git commit -s` (or ask the user) before reviewing, then recompute that worktree's `<head>`, so every range covers all of the work.
 4. **Review** each affected worktree with the `reviewer` model. First write the task's FULL text from the plan (title, every checkbox step, and the Files/Interfaces details) to `<run-dir>/task-<K>.md` (`<K>` = the task number; a run-dir write the orchestrator makes itself). Then run the `review` stage once per affected worktree:
    ```bash
-   timeout 900 node <plugin-root>/scripts/issue-cycle.mjs review --repo <worktree-path> --range <per-worktree-range> --task "$(cat <run-dir>/task-<K>.md)" [--preset <name>]
+   timeout 900 node <plugin-root>/scripts/issue-cycle.mjs review --repo <worktree-path> --range <per-worktree-range> --task "$(cat <run-dir>/task-<K>.md)" [--preset <name>] --progress-file "<progress-path>"
    ```
    Pass the task through `$(cat ...)` rather than typing it inline: plan titles contain backticks, which the shell would run as commands inside double quotes, whereas command-substitution output is not re-evaluated.
    Each verdict JSON arrives on stdout. Exit `0` → that worktree is approved. Exit `1` → changes requested (step 5). Exit `2` → fix the invocation. Exit `3` → report the runtime failure to the user; never treat it as approval. The task passes review only when every affected worktree's review approves; move to the next task only then.

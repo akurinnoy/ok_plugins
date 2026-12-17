@@ -7,6 +7,7 @@ import {
   resolvePreset,
 } from "../lib/config.mjs";
 import { loadRuns } from "../lib/storage.mjs";
+import { createProgressLogger } from "../lib/progress.mjs";
 import { runCouncil } from "../lib/council.mjs";
 import {
   computeStats,
@@ -35,6 +36,7 @@ const USAGE_TEXT = [
   "  --query-file <path>     Read question / prompt text from file (or pipe via stdin)",
   "  --timeout-ms <ms>       Per-request HTTP timeout in milliseconds (default: 600000)",
   "  --no-review             Skip Phase-2 blind peer review",
+  "  --progress-file <path>  Append timestamped progress events to <path> (always mirrored to stderr)",
   "  --data-root <dir>       Override data directory (default: ${OK_COUNCIL_HOME:-${OK_PLUGINS_HOME:-~/.ok-plugins}/ok-council})",
   "",
   "Options for `stats`:",
@@ -84,6 +86,7 @@ function parseArgv(rawArgs) {
     "query",
     "query-file",
     "timeout-ms",
+    "progress-file",
     "data-root",
     "run",
     "last",
@@ -206,9 +209,16 @@ async function readStdinText() {
   return chunks.join("");
 }
 
-function logProgress(msg) {
-  const normalized = String(msg).replace(/^Phase ([123]):/, "Phase $1/3:");
-  process.stderr.write(`[ok-council] ${normalized}\n`);
+function makeLogProgress(progressFile) {
+  const logger = createProgressLogger(
+    process.stderr,
+    progressFile,
+    "ok-council"
+  );
+  return (msg) => {
+    const normalized = String(msg).replace(/^Phase ([123]):/, "Phase $1/3:");
+    logger(`[ok-council] ${normalized}`);
+  };
 }
 
 function formatPresetsMarkdown(config) {
@@ -335,6 +345,7 @@ async function main() {
       "query-file",
       "timeout-ms",
       "no-review",
+      "progress-file",
       "data-root",
     ]);
 
@@ -382,7 +393,11 @@ async function main() {
       timeoutMs: timeoutOverride ?? config.timeoutMs,
       chairmanOverride: flags.chairman,
       skipReview: Boolean(flags["no-review"]),
-      onProgress: logProgress,
+      onProgress: makeLogProgress(
+        typeof flags["progress-file"] === "string"
+          ? flags["progress-file"]
+          : undefined
+      ),
     });
 
     writeMarkdownStdout(result.markdown);
@@ -420,7 +435,7 @@ async function main() {
       apiKey,
       baseUrl: config.baseUrl,
       timeoutMs: timeoutOverride ?? config.timeoutMs,
-      onProgress: logProgress,
+      onProgress: makeLogProgress(),
     });
 
     writeMarkdownStdout(result.markdown);

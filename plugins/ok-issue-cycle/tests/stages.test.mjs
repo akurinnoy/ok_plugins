@@ -330,6 +330,28 @@ test(
 );
 
 test(
+  "runSpecStage narrates model start and completion through the log option",
+  makeEnv(async (dir) => {
+    const spec = "# Demo Design\n\n## Goal\nDo the thing.";
+    const { queryFn } = scripted([spec]);
+    const events = [];
+    const res = await runSpecStage(
+      base(dir, {
+        issueFile: join(dir, "issue.json"),
+        verdictFile: join(dir, "verdict.md"),
+        outFile: join(dir, "spec-out.md"),
+        queryFn,
+        log: (msg) => events.push(msg),
+      })
+    );
+    assert.equal(res.exitCode, 0);
+    assert.equal(events.length, 2);
+    assert.equal(events[0], `[spec] ${preset.planner.name} started`);
+    assert.match(events[1], /^\[spec\] done in \d+s$/);
+  })
+);
+
+test(
   "runSpecStage exits 2 on a missing verdict file and 3 on a heading-less spec",
   makeEnv(async (dir) => {
     const { queryFn } = scripted(["no headings at all"]);
@@ -386,6 +408,47 @@ test(
     const res2 = await runReviewStage(opts2);
     assert.equal(res2.exitCode, 1);
     assert.deepEqual(JSON.parse(opts2.stdout.text()), CHANGES);
+  })
+);
+
+test(
+  "runReviewStage narrates reviewer start and completion through the log option",
+  makeEnv(async (dir) => {
+    const { queryFn } = scripted([asFence(APPROVE)]);
+    const events = [];
+    const res = await runReviewStage(
+      base(dir, {
+        range: "main..HEAD",
+        queryFn,
+        execFn: gitReturning("diff --git a/x b/x\n+x"),
+        log: (msg) => events.push(msg),
+      })
+    );
+    assert.equal(res.exitCode, 0);
+    assert.equal(events.length, 2);
+    assert.equal(events[0], `[review] ${preset.reviewer.name} started`);
+    assert.match(events[1], /^\[review\] done in \d+s$/);
+  })
+);
+
+test(
+  "runReviewStage narrates a failed review with elapsed time before exiting 3",
+  makeEnv(async (dir) => {
+    const wrong = asFence({ ...APPROVE, verdict: "approved" });
+    const { queryFn } = scripted([wrong, wrong]);
+    const events = [];
+    const res = await runReviewStage(
+      base(dir, {
+        range: "main..HEAD",
+        queryFn,
+        execFn: gitReturning("diff --git a/x b/x\n+x"),
+        log: (msg) => events.push(msg),
+      })
+    );
+    assert.equal(res.exitCode, 3);
+    assert.equal(events.length, 2);
+    assert.equal(events[0], `[review] ${preset.reviewer.name} started`);
+    assert.match(events[1], /^\[review\] failed in \d+s: /);
   })
 );
 
