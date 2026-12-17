@@ -33,7 +33,7 @@ Phase 0: Fetch Issue + Worktree + Complexity Triage  (saves runs/issue-<N>/issue
 
 ## Presets
 
-One preset governs every routed phase. Pick it per run with `--preset <name>` or set a default in [`config.json`](#configuration-ok-issue-cyclehomeconfigjson). The built-in default is `hosted` (works in every harness, cheapest).
+One preset governs every routed phase. Pick it per run with `--preset <name>` or set a default in [`config.json`](#configuration-ok-pluginsok-issue-cycleconfigjson). The built-in default is `hosted` (works in every harness, cheapest).
 
 | Preset | `planner` (spec, plan) | `implementer` (build, fixes) | `reviewer` (per-task review) |
 |---|---|---|---|
@@ -150,11 +150,11 @@ node plugins/ok-issue-cycle/scripts/issue-cycle.mjs review --repo <path> --range
 
 ### Run directory
 
-The skill materializes stage inputs under `${OK_ISSUE_CYCLE_HOME:-~/.ok-issue-cycle}/runs/issue-<N>/`: Phase 0 saves the `gh issue view` JSON as `issue.json`, and Phase 1a saves the presented council verdict as `verdict.md`. The target repo stays clean of intermediates.
+The skill materializes stage inputs under `${OK_ISSUE_CYCLE_HOME:-${OK_PLUGINS_HOME:-~/.ok-plugins}/ok-issue-cycle}/runs/issue-<N>/`: Phase 0 saves the `gh issue view` JSON as `issue.json`, and Phase 1a saves the presented council verdict as `verdict.md`. The target repo stays clean of intermediates.
 
-## Configuration (`~/.ok-issue-cycle/config.json`)
+## Configuration (`~/.ok-plugins/ok-issue-cycle/config.json`)
 
-On first run the plugin writes a commented template to `~/.ok-issue-cycle/config.json` (resolved from `${OK_ISSUE_CYCLE_HOME:-~/.ok-issue-cycle}`; OpenCode v2 creates it at plugin load, the CLI creates it on first use). The only setting is `defaultPreset` — uncomment its line to pick your default; every active value is your deliberate choice, everything else follows the plugin's built-in defaults.
+On first run the plugin writes a commented template to `~/.ok-plugins/ok-issue-cycle/config.json` (resolved from `${OK_ISSUE_CYCLE_HOME:-${OK_PLUGINS_HOME:-~/.ok-plugins}/ok-issue-cycle}`; OpenCode v2 creates it at plugin load, the CLI creates it on first use). Earlier versions stored data at `~/.ok-issue-cycle`; that directory is not read or migrated — move it manually to keep your settings. The only setting is `defaultPreset` — uncomment its line to pick your default; every active value is your deliberate choice, everything else follows the plugin's built-in defaults.
 
 ```jsonc
 // ok-issue-cycle configuration.
@@ -197,7 +197,7 @@ There is no automatic migration between plugin versions — reset, then diff aga
 
 1. **Node.js >= 20** (the CLI and the OpenCode v2 plugin use Node built-ins only).
 2. **GitHub CLI (`gh`)** authenticated for the target repository (`gh auth status`).
-3. **`ENMAAS_API_KEY`** environment variable for the `spec`, `plan`, and `review` stages. Optional: `ENMAAS_BASE_URL` (gateway override) and `OK_ISSUE_CYCLE_HOME` (data root).
+3. **`ENMAAS_API_KEY`** environment variable for the `spec`, `plan`, and `review` stages. Optional: `ENMAAS_BASE_URL` (gateway override) and `OK_ISSUE_CYCLE_HOME` (data root; falls back to `OK_PLUGINS_HOME`/`~/.ok-plugins/ok-issue-cycle`).
 4. **[Superpowers](https://github.com/obra/superpowers)** `brainstorming` (for `medium` / `--no-council` runs) and `using-git-worktrees` installed in your agent harness. `writing-plans` and `subagent-driven-development` are **no longer required**.
 5. **[`ok-council`](../ok-council)** (optional, required for `architectural` / `--council` runs; if missing and `--council` wasn't forced, `ok-issue-cycle` warns and falls back to `brainstorming`).
 

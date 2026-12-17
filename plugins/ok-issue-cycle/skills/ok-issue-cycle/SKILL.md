@@ -78,7 +78,7 @@ Other dispatch errors are not model-not-found and must not trigger the fallback.
    ```bash
    timeout 30 node <plugin-root>/scripts/issue-cycle.mjs presets
    ```
-   Read the active default preset, the `Data Root` (`<data-root>`, default `${OK_ISSUE_CYCLE_HOME:-~/.ok-issue-cycle}`), and any `Overridden by config.json` line. The active preset is `--preset` if given, else the printed default. If `--preset` was given and its name is not one of the preset names the `presets` command printed, **STOP** immediately with `Unknown preset "<name>"` and list the printed names — before any council run, brainstorming, or stage command.
+   Read the active default preset, the `Data Root` (`<data-root>`, default `${OK_ISSUE_CYCLE_HOME:-${OK_PLUGINS_HOME:-~/.ok-plugins}/ok-issue-cycle}`), and any `Overridden by config.json` line. The active preset is `--preset` if given, else the printed default. If `--preset` was given and its name is not one of the preset names the `presets` command printed, **STOP** immediately with `Unknown preset "<name>"` and list the printed names — before any council run, brainstorming, or stage command.
 3. Fetch the issue (`timeout 30`; `dangerouslyDisableSandbox: true` in Claude Code):
    ```bash
    timeout 30 gh issue view <N> --json number,title,body,labels

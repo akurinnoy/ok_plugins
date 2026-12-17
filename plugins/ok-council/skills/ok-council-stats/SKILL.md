@@ -5,7 +5,7 @@ description: "Inspect cross-model AI Council performance statistics (z-normalize
 
 # `ok-council-stats` — Council Metrics & Blind Chairman Benchmark
 
-Analyze logged council sessions under `${OK_COUNCIL_HOME:-$HOME/.ok-council}` and empirically benchmark which model synthesizes the strongest Phase-3 Chairman verdicts.
+Analyze logged council sessions under `${OK_COUNCIL_HOME:-${OK_PLUGINS_HOME:-$HOME/.ok-plugins}/ok-council}` and empirically benchmark which model synthesizes the strongest Phase-3 Chairman verdicts.
 
 ## Locate `<plugin-root>`
 
@@ -17,7 +17,7 @@ Always invoke `node "<plugin-root>/scripts/council.mjs"` explicitly — never re
 
 ## 1. View Aggregated Model Statistics (`stats`)
 
-Runs completely offline (no `ENMAAS_API_KEY` required) against `${OK_COUNCIL_HOME:-$HOME/.ok-council}/logs/councils.jsonl` and `logs/chairman-benchmarks.jsonl`:
+Runs completely offline (no `ENMAAS_API_KEY` required) against `${OK_COUNCIL_HOME:-${OK_PLUGINS_HOME:-$HOME/.ok-plugins}/ok-council}/logs/councils.jsonl` and `logs/chairman-benchmarks.jsonl`:
 
 ```bash
 timeout 60 node "<plugin-root>/scripts/council.mjs" stats
@@ -56,7 +56,7 @@ timeout 1200 node "<plugin-root>/scripts/council.mjs" benchmark-chairman --run <
 - **OpenCode v2 (`shell` tool):** Set `background: true` (and `timeout: 1200000`) and wait for `<background-result>` without polling.
 - **Codex CLI (`shell` / `exec_command`):** Pass `timeout_ms: 1200000`.
 
-Results are appended to `${OK_COUNCIL_HOME:-$HOME/.ok-council}/logs/chairman-benchmarks.jsonl` and rendered as a ranked leaderboard on `stdout`.
+Results are appended to `${OK_COUNCIL_HOME:-${OK_PLUGINS_HOME:-$HOME/.ok-plugins}/ok-council}/logs/chairman-benchmarks.jsonl` and rendered as a ranked leaderboard on `stdout`.
 
 ## 3. Using the Winning Chairman
 

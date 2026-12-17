@@ -644,6 +644,20 @@ test("fetch-pr-data.sh and fetch-summary-data.sh avoid /tmp defaults and include
 
   assert.equal(fetchPrSh.includes("/tmp/"), false);
   assert.equal(fetchSummarySh.includes("/tmp/"), false);
+
+  const sharedRootDefault =
+    "${OK_PR_REVIEW_HOME:-${OK_PLUGINS_HOME:-$HOME/.ok-plugins}/ok-pr-review}";
+  assert.ok(
+    fetchPrSh.includes(sharedRootDefault),
+    "fetch-pr-data.sh must default raw output under the shared ok-plugins root"
+  );
+  assert.ok(
+    fetchSummarySh.includes(sharedRootDefault),
+    "fetch-summary-data.sh must default raw output under the shared ok-plugins root"
+  );
+  assert.equal(fetchPrSh.includes("$HOME/.ok-pr-review"), false);
+  assert.equal(fetchSummarySh.includes("$HOME/.ok-pr-review"), false);
+
   for (const field of [
     "title",
     "body",

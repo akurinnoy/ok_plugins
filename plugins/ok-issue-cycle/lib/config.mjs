@@ -8,7 +8,7 @@ import {
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-export const PLUGIN_VERSION = "2.0.1";
+export const PLUGIN_VERSION = "2.1.0";
 
 export const DEFAULT_BASE_URL = "https://api.enmaas.devshift.net";
 export const DEFAULT_TIMEOUT_MS = 600_000;
@@ -260,7 +260,13 @@ export function resolveDataRoot(overrideDir, env = process.env, homeDir) {
   ) {
     return expandHome(env.OK_ISSUE_CYCLE_HOME.trim(), home);
   }
-  return join(home, ".ok-issue-cycle");
+  if (
+    typeof env?.OK_PLUGINS_HOME === "string" &&
+    env.OK_PLUGINS_HOME.trim().length > 0
+  ) {
+    return join(expandHome(env.OK_PLUGINS_HOME.trim(), home), "ok-issue-cycle");
+  }
+  return join(home, ".ok-plugins", "ok-issue-cycle");
 }
 
 export function loadConfig(opts = {}) {

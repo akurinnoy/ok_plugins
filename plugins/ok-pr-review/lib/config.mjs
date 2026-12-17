@@ -11,7 +11,7 @@ import {
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-export const PLUGIN_VERSION = "2.1.0";
+export const PLUGIN_VERSION = "2.2.0";
 
 export const DEFAULT_BASE_URL = "https://api.enmaas.devshift.net";
 export const DEFAULT_TIMEOUT_MS = 600_000;
@@ -350,7 +350,13 @@ export function resolveDataRoot(overrideDir, env = process.env, homeDir) {
   ) {
     return expandHome(env.OK_PR_REVIEW_HOME.trim(), home);
   }
-  return join(home, ".ok-pr-review");
+  if (
+    typeof env?.OK_PLUGINS_HOME === "string" &&
+    env.OK_PLUGINS_HOME.trim().length > 0
+  ) {
+    return join(expandHome(env.OK_PLUGINS_HOME.trim(), home), "ok-pr-review");
+  }
+  return join(home, ".ok-plugins", "ok-pr-review");
 }
 
 export function resolveVoiceProfilePath(dataRoot, env = process.env, homeDir) {

@@ -93,7 +93,7 @@ test("loadSkills skips unreadable SKILL.md entries and plugin.setup handles malf
 
   const tmpSkills = mkdtempSync(join(tmpdir(), "ok-issue-cycle-skills-"));
   // Point OK_ISSUE_CYCLE_HOME at a temp dir so setup()'s config bootstrap
-  // never writes into the real ~/.ok-issue-cycle/.
+  // never writes into the real ~/.ok-plugins/ok-issue-cycle/.
   const tmpHome = mkdtempSync(join(tmpdir(), "ok-issue-cycle-home-"));
   const previousHome = process.env.OK_ISSUE_CYCLE_HOME;
   process.env.OK_ISSUE_CYCLE_HOME = tmpHome;
@@ -146,7 +146,7 @@ test("plugin.setup registers ok-issue-cycle with valid metadata, workflow invari
   let transformCalls = 0;
 
   // Point OK_ISSUE_CYCLE_HOME at a temp dir so setup()'s config bootstrap
-  // never writes into the real ~/.ok-issue-cycle/.
+  // never writes into the real ~/.ok-plugins/ok-issue-cycle/.
   const tmpHome = mkdtempSync(join(tmpdir(), "ok-issue-cycle-home-"));
   const previousHome = process.env.OK_ISSUE_CYCLE_HOME;
   process.env.OK_ISSUE_CYCLE_HOME = tmpHome;
@@ -285,7 +285,7 @@ test("plugin.setup registers ok-issue-cycle with valid metadata, workflow invari
   );
   assert.match(
     readFileSync(join(tmpHome, "config.json"), "utf8"),
-    /"\$generatedBy": "ok-issue-cycle@2\.0\.1"/
+    /"\$generatedBy": "ok-issue-cycle@2\.1\.0"/
   );
 
   // Verify draft.add throwing on a real registered skill logs and resolves cleanly
@@ -327,18 +327,18 @@ test("manifests, marketplace registration, frontmatter single-line description, 
   const rootReadme = readFileSync(join(REPO_ROOT, "README.md"), "utf8");
 
   assert.equal(pkg.name, "ok-issue-cycle");
-  assert.equal(pkg.version, "2.0.1");
+  assert.equal(pkg.version, "2.1.0");
   assert.equal(pkg.type, "module");
   assert.equal(pkg.main, "index.js");
   assert.equal(pkg.dependencies, undefined);
   assert.equal(pkg.devDependencies, undefined);
 
   assert.equal(claudeManifest.name, "ok-issue-cycle");
-  assert.equal(claudeManifest.version, "2.0.1");
+  assert.equal(claudeManifest.version, "2.1.0");
   assert.ok(typeof claudeManifest.description === "string" && claudeManifest.description.length > 10);
 
   assert.equal(codexManifest.name, "ok-issue-cycle");
-  assert.equal(codexManifest.version, "2.0.1");
+  assert.equal(codexManifest.version, "2.1.0");
   assert.equal(codexManifest.skills, "./skills/");
   assert.deepEqual(codexManifest.hooks, {});
 

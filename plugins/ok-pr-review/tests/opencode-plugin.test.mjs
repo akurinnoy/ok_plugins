@@ -100,7 +100,7 @@ test("loadSkills skips unreadable SKILL.md directories and plugin.setup isolates
 
   const tmpSkills = mkdtempSync(join(tmpdir(), "ok-pr-review-skills-"));
   // Point OK_PR_REVIEW_HOME at a temp dir so setup()'s config bootstrap
-  // never writes into the real ~/.ok-pr-review/.
+  // never writes into the real ~/.ok-plugins/ok-pr-review/.
   const tmpHome = mkdtempSync(join(tmpdir(), "ok-pr-review-home-"));
   const previousHome = process.env.OK_PR_REVIEW_HOME;
   process.env.OK_PR_REVIEW_HOME = tmpHome;
@@ -156,7 +156,7 @@ test("plugin.setup registers ok-pr-review with required presets, subcommands, ti
   let transformCalls = 0;
 
   // Point OK_PR_REVIEW_HOME at a temp dir so setup()'s config bootstrap
-  // never writes into the real ~/.ok-pr-review/.
+  // never writes into the real ~/.ok-plugins/ok-pr-review/.
   const tmpHome = mkdtempSync(join(tmpdir(), "ok-pr-review-home-"));
   const previousHome = process.env.OK_PR_REVIEW_HOME;
   process.env.OK_PR_REVIEW_HOME = tmpHome;
@@ -327,7 +327,7 @@ test("setup() bootstraps a stamped config template under OK_PR_REVIEW_HOME and n
   }
 });
 
-test("legacy cleanup, forbidden references, and v2.1.0 manifest parity across harnesses", () => {
+test("legacy cleanup, forbidden references, and v2.2.0 manifest parity across harnesses", () => {
   // Retired files/directories must not exist
   for (const retiredRel of [
     "PR_REVIEW_WORKFLOW.md",
@@ -362,21 +362,21 @@ test("legacy cleanup, forbidden references, and v2.1.0 manifest parity across ha
   const rootReadme = readFileSync(join(REPO_ROOT, "README.md"), "utf8");
 
   assert.equal(pkg.name, "ok-pr-review");
-  assert.equal(pkg.version, "2.1.0");
+  assert.equal(pkg.version, "2.2.0");
   assert.equal(pkg.type, "module");
   assert.equal(pkg.main, "index.js");
   assert.equal(pkg.dependencies, undefined);
   assert.equal(pkg.devDependencies, undefined);
 
   assert.equal(claudeManifest.name, "ok-pr-review");
-  assert.equal(claudeManifest.version, "2.1.0");
+  assert.equal(claudeManifest.version, "2.2.0");
   assert.ok(
     typeof claudeManifest.description === "string" &&
       claudeManifest.description.length > 20
   );
 
   assert.equal(codexManifest.name, "ok-pr-review");
-  assert.equal(codexManifest.version, "2.1.0");
+  assert.equal(codexManifest.version, "2.2.0");
   assert.equal(codexManifest.skills, "./skills/");
   assert.deepEqual(codexManifest.hooks, {});
 

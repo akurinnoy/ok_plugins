@@ -15,7 +15,7 @@ Resolve `<plugin-root>` relative to this `SKILL.md` file (`<skill-dir>`):
 
 Always invoke `node "<skill-dir>/../../scripts/pr-review.mjs"` explicitly — never rely on `+x` file permissions.
 
-All artifacts and state live under `${OK_PR_REVIEW_HOME:-$HOME/.ok-pr-review}/repos/{owner}/{repo}/`.
+All artifacts and state live under `${OK_PR_REVIEW_HOME:-${OK_PLUGINS_HOME:-$HOME/.ok-plugins}/ok-pr-review}/repos/{owner}/{repo}/`.
 
 ## Step 2: Map Natural Language & Flags to Presets and Subcommands
 
@@ -71,7 +71,7 @@ timeout 900 node "<skill-dir>/../../scripts/pr-review.mjs" run "<pr-ref>" --mix
 
 ## Step 4: Inspect Artifacts & Present the Review Digest
 
-After `run` or `draft` (`comment`) completes, read the generated artifacts in `${OK_PR_REVIEW_HOME:-$HOME/.ok-pr-review}/repos/{owner}/{repo}/` — specifically `{pr}-comment.md` and `{pr}-fact-check.md` (plus `{pr}-summary.md` / `{pr}-review.md` if needed for context) — and present a clear digest in chat:
+After `run` or `draft` (`comment`) completes, read the generated artifacts in `${OK_PR_REVIEW_HOME:-${OK_PLUGINS_HOME:-$HOME/.ok-plugins}/ok-pr-review}/repos/{owner}/{repo}/` — specifically `{pr}-comment.md` and `{pr}-fact-check.md` (plus `{pr}-summary.md` / `{pr}-review.md` if needed for context) — and present a clear digest in chat:
 
 1. **Verdict & Stage Summary:** Overall verdict (`APPROVE`, `COMMENT`, or `REQUEST_CHANGES`), perspective (`author` vs `reviewer`), and per-stage finding counts (`critical / warning / suggestion`, plus whether `deep-review` and `impact` ran or ensemble degraded).
 2. **Fact-Check Summary:** Counts from `{pr}-fact-check.md` / CLI output: `confirmed / corrected / dropped / needHuman` (or skipped reason if checkouts were unavailable).

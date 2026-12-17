@@ -35,7 +35,7 @@ const USAGE_TEXT = [
   "  --query-file <path>     Read question / prompt text from file (or pipe via stdin)",
   "  --timeout-ms <ms>       Per-request HTTP timeout in milliseconds (default: 600000)",
   "  --no-review             Skip Phase-2 blind peer review",
-  "  --data-root <dir>       Override data directory (default: ${OK_COUNCIL_HOME:-~/.ok-council})",
+  "  --data-root <dir>       Override data directory (default: ${OK_COUNCIL_HOME:-${OK_PLUGINS_HOME:-~/.ok-plugins}/ok-council})",
   "",
   "Options for `stats`:",
   "  --preset <name>         Filter runs by preset name",
@@ -57,7 +57,8 @@ const USAGE_TEXT = [
   "Environment:",
   "  ENMAAS_API_KEY          Required for `run` and `benchmark-chairman`",
   "  ENMAAS_BASE_URL         Optional gateway override (default: https://api.enmaas.devshift.net)",
-  "  OK_COUNCIL_HOME         Optional data directory override (default: ~/.ok-council)",
+  "  OK_COUNCIL_HOME         Optional data directory override (default: ${OK_PLUGINS_HOME:-~/.ok-plugins}/ok-council)",
+  "  OK_PLUGINS_HOME         Shared root for all ok-* plugins (default: ~/.ok-plugins); council data lives at <root>/ok-council",
   "",
 ].join("\n");
 
@@ -269,10 +270,13 @@ async function main() {
     );
   }
 
-  const dataRoot =
-    typeof flags["data-root"] === "string" && flags["data-root"].trim().length > 0
+  const dataRoot = resolveDataRoot(
+    typeof flags["data-root"] === "string" &&
+      flags["data-root"].trim().length > 0
       ? flags["data-root"].trim()
-      : resolveDataRoot(process.env);
+      : undefined,
+    process.env
+  );
 
   if (subcommand === "config") {
     if (configAction !== "reset") {

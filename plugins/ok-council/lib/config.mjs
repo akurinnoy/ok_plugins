@@ -8,7 +8,7 @@ import {
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-export const PLUGIN_VERSION = "2.1.1";
+export const PLUGIN_VERSION = "2.2.0";
 
 export const DEFAULT_BASE_URL = "https://api.enmaas.devshift.net";
 export const DEFAULT_TIMEOUT_MS = 600_000;
@@ -238,18 +238,44 @@ export function resetConfigFile(dataRoot, opts = {}) {
   return { backedUpTo, configPath };
 }
 
-export function resolveDataRoot(env = process.env) {
+function resolveHomeDir(env = process.env, homeDir) {
+  if (typeof homeDir === "string" && homeDir.trim().length > 0) {
+    return homeDir.trim();
+  }
+  if (typeof env?.HOME === "string" && env.HOME.trim().length > 0) {
+    return env.HOME.trim();
+  }
+  return homedir();
+}
+
+function expandHome(targetPath, home) {
+  if (targetPath === "~") {
+    return home;
+  }
+  if (targetPath.startsWith("~/")) {
+    return join(home, targetPath.slice(2));
+  }
+  return targetPath;
+}
+
+export function resolveDataRoot(overrideDir, env = process.env, homeDir) {
+  const home = resolveHomeDir(env, homeDir);
+  if (typeof overrideDir === "string" && overrideDir.trim().length > 0) {
+    return expandHome(overrideDir.trim(), home);
+  }
   if (
     typeof env?.OK_COUNCIL_HOME === "string" &&
     env.OK_COUNCIL_HOME.trim().length > 0
   ) {
-    return env.OK_COUNCIL_HOME.trim();
+    return expandHome(env.OK_COUNCIL_HOME.trim(), home);
   }
-  const home =
-    typeof env?.HOME === "string" && env.HOME.trim().length > 0
-      ? env.HOME.trim()
-      : homedir();
-  return join(home, ".ok-council");
+  if (
+    typeof env?.OK_PLUGINS_HOME === "string" &&
+    env.OK_PLUGINS_HOME.trim().length > 0
+  ) {
+    return join(expandHome(env.OK_PLUGINS_HOME.trim(), home), "ok-council");
+  }
+  return join(home, ".ok-plugins", "ok-council");
 }
 
 // Replacement hints for keys honored by <= 2.0.0 configs. Every non-defaultPreset,
@@ -262,7 +288,7 @@ const REMOVED_KEY_HINTS = {
 
 export function loadConfig(opts = {}) {
   const env = opts?.env ?? process.env;
-  const dataRoot = opts?.dataRoot ?? resolveDataRoot(env);
+  const dataRoot = resolveDataRoot(opts?.dataRoot, env, opts?.homeDir);
   const configPath = opts?.configPath ?? join(dataRoot, "config.json");
   const stderr = opts?.stderr ?? process.stderr;
 

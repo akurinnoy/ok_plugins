@@ -12,10 +12,6 @@
 //   2. Record an INTENTIONAL_DIVERGENCE entry below with the reason.
 //
 // Known deliberate divergences (recorded, not drift):
-//   - `resolveDataRoot` in ok-council predates the override-dir/home-expansion
-//     rework (single-arg signature, no expandHome); pr-review and issue-cycle
-//     share the newer 3-arg version and are pinned against each other.
-//     Syncing council means updating its call sites — a separate task.
 //   - `parseJsonBody` in ok-council predates the tool-loop rework: council's
 //     client never parses tool_use blocks, so it keeps the simple text
 //     extraction. Only the functions identical today are pinned.
@@ -68,9 +64,9 @@ function extractFunction(source, name) {
 }
 
 const PER_PLUGIN_TOKENS = {
-  "ok-council": ["OK_COUNCIL_HOME", ".ok-council"],
-  "ok-pr-review": ["OK_PR_REVIEW_HOME", ".ok-pr-review"],
-  "ok-issue-cycle": ["OK_ISSUE_CYCLE_HOME", ".ok-issue-cycle"],
+  "ok-council": ["OK_COUNCIL_HOME", "ok-council"],
+  "ok-pr-review": ["OK_PR_REVIEW_HOME", "ok-pr-review"],
+  "ok-issue-cycle": ["OK_ISSUE_CYCLE_HOME", "ok-issue-cycle"],
 };
 
 function normalizePerPlugin(text, plugin) {
@@ -94,10 +90,10 @@ const PARITY_GROUPS = [
     ],
   },
   {
-    name: "config.mjs data root (pr-review, issue-cycle)",
+    name: "config.mjs data root (council, pr-review, issue-cycle)",
     file: "config.mjs",
-    plugins: ["ok-pr-review", "ok-issue-cycle"],
-    functions: ["resolveDataRoot"],
+    plugins: ["ok-council", "ok-pr-review", "ok-issue-cycle"],
+    functions: ["resolveDataRoot", "resolveHomeDir", "expandHome"],
     normalize: normalizePerPlugin,
   },
   {

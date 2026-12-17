@@ -47,7 +47,8 @@ A zero-dependency cross-model AI Council plugin for **Claude Code**, **Codex CLI
   ```
 - Optional environment variables:
   - `ENMAAS_BASE_URL` — gateway URL override (default: `https://api.enmaas.devshift.net`)
-  - `OK_COUNCIL_HOME` — data & config directory override (default: `~/.ok-council`)
+  - `OK_COUNCIL_HOME` — data & config directory override (default: `${OK_PLUGINS_HOME:-~/.ok-plugins}/ok-council`)
+  - `OK_PLUGINS_HOME` — shared root for all ok-* plugins (default: `~/.ok-plugins`); council data lives at `<root>/ok-council`
 
 ## Installation
 
@@ -120,7 +121,7 @@ Default preset when unspecified: **`balanced`**.
 
 ### Selecting a Preset in Chat
 
-You can pick a preset per prompt with flags, describe it in natural language, or change the global default in `~/.ok-council/config.json`:
+You can pick a preset per prompt with flags, describe it in natural language, or change the global default in `~/.ok-plugins/ok-council/config.json`:
 
 1. **Inline flags (one-off run):**
    - **Claude Code / Codex CLI:**
@@ -145,7 +146,7 @@ You can pick a preset per prompt with flags, describe it in natural language, or
    - *"council this: ..."* / *"порадься з радою: ..."* -> `defaultPreset` (`balanced` unless overridden)
 
 3. **Change the default preset permanently:**
-   Set `"defaultPreset"` in `~/.ok-council/config.json` (see [Configuration](#configuration-ok-councilconfigjson) below). To check which presets and Chairman settings are currently active, ask *"show council presets"* (runs `council.mjs presets` offline).
+   Set `"defaultPreset"` in `~/.ok-plugins/ok-council/config.json` (see [Configuration](#configuration-ok-pluginsok-councilconfigjson) below). To check which presets and Chairman settings are currently active, ask *"show council presets"* (runs `council.mjs presets` offline).
 
 4. **Stats & Chairman benchmarking in chat:**
    - `/ok-council-stats` or `@ok-council-stats` — view model accuracy, insight, win share, latency, and failure rates.
@@ -171,9 +172,9 @@ node plugins/ok-council/scripts/council.mjs benchmark-chairman --last 3 --preset
 node plugins/ok-council/scripts/council.mjs benchmark-chairman --run council-1765710000000-a1b2c3
 ```
 
-## Configuration (`~/.ok-council/config.json`)
+## Configuration (`~/.ok-plugins/ok-council/config.json`)
 
-On first run the plugin writes a commented template to `~/.ok-council/config.json` (resolved from `${OK_COUNCIL_HOME:-~/.ok-council}`). The only setting is `defaultPreset` — uncomment its line to pick your default; every active value is your deliberate choice, everything else follows the plugin's built-in defaults.
+On first run the plugin writes a commented template to `~/.ok-plugins/ok-council/config.json` (resolved from `${OK_COUNCIL_HOME:-${OK_PLUGINS_HOME:-~/.ok-plugins}/ok-council}`). Earlier versions stored data at `~/.ok-council`; that directory is not read or migrated — move it manually to keep your settings. The only setting is `defaultPreset` — uncomment its line to pick your default; every active value is your deliberate choice, everything else follows the plugin's built-in defaults.
 
 ```jsonc
 // ok-council configuration.
@@ -225,7 +226,7 @@ There is no automatic migration between plugin versions — reset, then diff aga
 
 ## Data & Persistence
 
-All logs and artifacts live under `${OK_COUNCIL_HOME:-~/.ok-council}/logs/`:
+All logs and artifacts live under `${OK_COUNCIL_HOME:-${OK_PLUGINS_HOME:-~/.ok-plugins}/ok-council}/logs/`:
 
 - `councils.jsonl` — one single-line JSON record per council session (`run_id`, `preset`, `chairman`, `models`, `peer_scores`, `strongest_picks`, `chairman_source_models`, latency, token counts).
 - `chairman-benchmarks.jsonl` — one single-line JSON record per blind Chairman benchmark run.

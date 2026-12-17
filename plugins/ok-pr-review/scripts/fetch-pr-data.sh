@@ -25,7 +25,7 @@ set -euo pipefail
 OWNER="${1:?Usage: fetch-pr-data.sh <owner> <repo> <pr-number> [output-dir] [--delta-only]}"
 REPO="${2:?}"
 PR="${3:?}"
-DEFAULT_RAW_DIR="${OK_PR_REVIEW_HOME:-$HOME/.ok-pr-review}/repos/${OWNER}/${REPO}/${PR}-raw"
+DEFAULT_RAW_DIR="${OK_PR_REVIEW_HOME:-${OK_PLUGINS_HOME:-$HOME/.ok-plugins}/ok-pr-review}/repos/${OWNER}/${REPO}/${PR}-raw"
 if [[ $# -ge 4 && "${4}" != --* && -n "${4}" ]]; then
   OUTPUT_DIR="${4}"
 else
