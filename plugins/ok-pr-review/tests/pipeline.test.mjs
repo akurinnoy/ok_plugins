@@ -1391,3 +1391,260 @@ describe("Final Review Fix Wave regressions", () => {
     }
   });
 });
+
+describe("progress narration events", () => {
+  function captureLogFn() {
+    const lines = [];
+    return { lines, logFn: (msg) => lines.push(String(msg)) };
+  }
+
+  function baseCtx(fx, extra = {}) {
+    return {
+      pr: fx.pr,
+      preset: BUILTIN_PRESETS.anthropic,
+      dataRoot: fx.root,
+      repoDir: fx.repoDir,
+      rawDir: fx.rawDir,
+      checkouts: fx.checkouts,
+      ...extra,
+    };
+  }
+
+  it("emits one started and one done-in-Xs event per ensemble reviewer", async () => {
+    const fx = makeFixture();
+    const { lines, logFn } = captureLogFn();
+    const preset = BUILTIN_PRESETS.default;
+    try {
+      writeFileSync(join(fx.repoDir, "42-summary.md"), "## Summary\n", "utf8");
+
+      const res = await runReviewStage(
+        baseCtx(fx, {
+          preset,
+          logFn,
+          queryFn: async (modelSpec, _prompt, qOpts) => {
+            if (qOpts?.stage === "review") {
+              return okReply(
+                modelSpec,
+                `## Findings from ${modelSpec.name}\n\n- Check context cancellation.\n\n\`\`\`json\n{"verdict":"comment","criticalCount":0,"warningCount":1,"suggestionCount":0}\n\`\`\``
+              );
+            }
+            assert.equal(qOpts?.stage, "reconcile");
+            return okReply(
+              modelSpec,
+              '## Reconciled\n\n- Check context cancellation.\n\n```json\n{"verdict":"comment","criticalCount":0,"warningCount":1,"suggestionCount":0}\n```'
+            );
+          },
+        })
+      );
+
+      assert.equal(res.degraded, false);
+      for (const spec of preset.reviewers) {
+        assert.equal(
+          lines.filter((line) => line === `[review] ${spec.name} started`).length,
+          1,
+          `expected one started event for ${spec.name}; got:\n${lines.join("\n")}`
+        );
+        assert.equal(
+          lines.filter(
+            (line) =>
+              line.startsWith(`[review] ${spec.name} `) &&
+              /^\[review\] .+ done in \d+s$/.test(line)
+          ).length,
+          1,
+          `expected one done event for ${spec.name}; got:\n${lines.join("\n")}`
+        );
+      }
+      assert.equal(
+        lines.filter((line) => /^\[review\] .+ failed in \d+s: /.test(line)).length,
+        0
+      );
+    } finally {
+      fx.cleanup();
+    }
+  });
+
+  it("emits failed-in-Xs review events with the failure reason for throwing and erroring reviewers", async () => {
+    const fx = makeFixture();
+    const { lines, logFn } = captureLogFn();
+    const preset = BUILTIN_PRESETS.default;
+    const [throwing, erroring, surviving] = preset.reviewers;
+    try {
+      const res = await runReviewStage(
+        baseCtx(fx, {
+          preset,
+          logFn,
+          queryFn: async (modelSpec, _prompt, qOpts) => {
+            assert.equal(qOpts?.stage, "review");
+            if (modelSpec.name === throwing.name) {
+              throw new Error("socket hang up");
+            }
+            if (modelSpec.name === erroring.name) {
+              return failReply(modelSpec, "HTTP 503");
+            }
+            return okReply(
+              modelSpec,
+              '## Surviving Review\n\nOne warning.\n\n```json\n{"verdict":"comment","criticalCount":0,"warningCount":1,"suggestionCount":0}\n```'
+            );
+          },
+        })
+      );
+
+      assert.equal(res.degraded, true);
+      assert.ok(lines.includes(`[review] ${throwing.name} started`));
+      assert.ok(lines.includes(`[review] ${erroring.name} started`));
+      assert.ok(
+        lines.some(
+          (line) =>
+            line.startsWith(`[review] ${throwing.name} failed in `) &&
+            line.endsWith("s: socket hang up") &&
+            /^\[review\] .+ failed in \d+s: socket hang up$/.test(line)
+        ),
+        `expected throwing reviewer failure event; got:\n${lines.join("\n")}`
+      );
+      assert.ok(
+        lines.some(
+          (line) =>
+            line.startsWith(`[review] ${erroring.name} failed in `) &&
+            line.endsWith("s: HTTP 503") &&
+            /^\[review\] .+ failed in \d+s: HTTP 503$/.test(line)
+        ),
+        `expected erroring reviewer failure event; got:\n${lines.join("\n")}`
+      );
+      assert.ok(
+        lines.some(
+          (line) =>
+            line.startsWith(`[review] ${surviving.name} `) &&
+            /^\[review\] .+ done in \d+s$/.test(line)
+        ),
+        `expected surviving reviewer done event; got:\n${lines.join("\n")}`
+      );
+    } finally {
+      fx.cleanup();
+    }
+  });
+
+  it("emits done-in-Xs completion events for summary, deep-review, impact, draft, and learn-repo", async () => {
+    const fx = makeFixture();
+    const { lines, logFn } = captureLogFn();
+    try {
+      await runSummaryStage(
+        baseCtx(fx, {
+          logFn,
+          queryFn: async (modelSpec) =>
+            okReply(
+              modelSpec,
+              '## Summary\n\nFocused fix.\n\n```json\n{"perspective":"reviewer","scope":{"runDeepReview":false,"runImpact":false,"reason":"small"}}\n```'
+            ),
+        })
+      );
+
+      writeFileSync(
+        join(fx.repoDir, "42-review.md"),
+        "## Review\n\nSTANDARD_REVIEW_COMPLETE: owner/repo#42\n",
+        "utf8"
+      );
+
+      await runDeepReviewStage(
+        baseCtx(fx, {
+          logFn,
+          queryFn: async (modelSpec) => okReply(modelSpec, "## Deep Review\n\nEdge cases.\n"),
+        })
+      );
+      await runImpactStage(
+        baseCtx(fx, {
+          logFn,
+          queryFn: async (modelSpec) => okReply(modelSpec, "## Impact\n\nNo system impact.\n"),
+        })
+      );
+      await runDraftStage(
+        baseCtx(fx, {
+          logFn,
+          queryFn: async (modelSpec) =>
+            okReply(modelSpec, '```json\n{"inlineComments":0,"generalComments":0}\n```'),
+        })
+      );
+      await runLearnRepoStage(
+        baseCtx(fx, {
+          repo: { owner: "owner", repo: "repo" },
+          repoContext: { readmeText: "# Repo\nGo operator." },
+          flags: { mode: "regenerate" },
+          logFn,
+          queryFn: async (modelSpec) => okReply(modelSpec, "# Repository Profile\n\nGo operator.\n"),
+        })
+      );
+
+      for (const stage of ["summary", "deep-review", "impact", "draft", "learn-repo"]) {
+        assert.equal(
+          lines.filter(
+            (line) =>
+              line.startsWith(`[${stage}] `) && /^\[[a-z-]+\] done in \d+s$/.test(line)
+          ).length,
+          1,
+          `expected one "${stage} done" event; got:\n${lines.join("\n")}`
+        );
+      }
+    } finally {
+      fx.cleanup();
+    }
+  });
+
+  it("emits split-claims, per-claim verification, and completion events in the fact-check stage", async () => {
+    const fx = makeFixture();
+    const { lines, logFn } = captureLogFn();
+    const claims = [1, 2, 3].map((n) => ({
+      id: `c1-${n}`,
+      comment: "1. Timeout",
+      quote: `Claim ${n}`,
+      kind: "pr-code",
+    }));
+    try {
+      writeFileSync(
+        join(fx.repoDir, "42-comment.md"),
+        "## 1. Timeout\n**File:** `pkg/reconciler.go:11`\n\nSets a 5 second timeout.\n",
+        "utf8"
+      );
+
+      const res = await runFactCheckStage(
+        baseCtx(fx, {
+          logFn,
+          queryFn: async (modelSpec, prompt, qOpts) => {
+            if (qOpts?.stage === "split-claims") {
+              return okReply(modelSpec, JSON.stringify({ claims }));
+            }
+            if (qOpts?.stage === "verify-claim") {
+              const idMatch = prompt.match(/"id"\s*:\s*"([^"]+)"/);
+              return okReply(
+                modelSpec,
+                JSON.stringify({
+                  id: idMatch[1],
+                  verdict: "CONFIRMED",
+                  evidence: "pr:pkg/reconciler.go:11",
+                  correction: "",
+                })
+              );
+            }
+            throw new Error(`Unexpected stage ${qOpts?.stage}`);
+          },
+        })
+      );
+
+      assert.equal(res.confirmed, 3);
+      assert.ok(lines.includes(`[fact-check] split ${claims.length} claims`));
+      for (let i = 0; i < claims.length; i += 1) {
+        assert.equal(
+          lines.filter((line) => line === `[fact-check] verifying claim ${i + 1}/${claims.length}...`)
+            .length,
+          1,
+          `expected verifying event ${i + 1}/${claims.length}; got:\n${lines.join("\n")}`
+        );
+      }
+      assert.equal(
+        lines.filter((line) => /^\[fact-check\] done in \d+s$/.test(line)).length,
+        1,
+        `expected one fact-check done event; got:\n${lines.join("\n")}`
+      );
+    } finally {
+      fx.cleanup();
+    }
+  });
+});

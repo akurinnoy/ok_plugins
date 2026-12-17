@@ -58,14 +58,21 @@ timeout 30 node "<skill-dir>/../../scripts/pr-review.mjs" presets
 
 Multi-stage pipelines (`run`, `review`, `deep-review`, `impact`, `draft`) stream multiple EnMaaS tool-calling rounds and take several minutes — exceeding default 120-second harness tool timeouts.
 
+First pick a progress-file path with a foreground `mktemp "${TMPDIR:-/tmp}/ok-pr-review-progress.XXXXXX"` call and keep its output as `<progress-path>`. Shell variables do not survive into later poll calls, so pass the literal path in every command below:
+
 ```bash
-timeout 900 node "<skill-dir>/../../scripts/pr-review.mjs" run "<pr-ref>" --mix
+timeout 900 node "<skill-dir>/../../scripts/pr-review.mjs" run "<pr-ref>" --mix --progress-file "<progress-path>"
 ```
 
-*(Use `timeout 600` for single stages like `review`, `deep-review`, `impact`, or `draft`, and `timeout 900` for full `run` pipelines.)*
+*(Use `timeout 600` for single stages like `review`, `deep-review`, `impact`, or `draft`, and `timeout 900` for full `run` pipelines. `--progress-file <path>` is accepted by `run`, `summary`, `review`, `deep-review`, `impact`, `draft`, and `learn-repo`.)*
 
 **Mandatory harness execution rules:**
-- **Shell tool timeout / background mode:** Always set the harness shell tool timeout above its 120s default — use **`timeout: 600000`** / **`timeout_ms: 600000`** (10 minutes) for `timeout 600` single stages, or run in background mode (`run_in_background: true` in Claude Code; `background: true` in OpenCode v2 with **`timeout: 900000`** for full `timeout 900` `run` invocations and **`timeout: 600000`** for `timeout 600` single stages) and wait for completion without polling — so the harness does not terminate `pr-review.mjs` prematurely.
+- **Shell tool timeout / background mode:** Always set the harness shell tool timeout above its 120s default — use **`timeout: 600000`** / **`timeout_ms: 600000`** (10 minutes) for `timeout 600` single stages, or run in background mode (`run_in_background: true` in Claude Code; `background: true` in OpenCode v2 with **`timeout: 900000`** for full `timeout 900` `run` invocations and **`timeout: 600000`** for `timeout 600` single stages) — so the harness does not terminate `pr-review.mjs` prematurely.
+- **All harnesses — narrate while it runs:** after launching the invocation, poll roughly every 60 s and relay progress to the user.
+  - **Claude Code (`Bash` tool):** Set `run_in_background: true`, then call `BashOutput` on that background task every ~60 s.
+  - **OpenCode v2 (`shell` tool):** Set `background: true` (and `timeout: 900000` for `run`, `600000` for single stages), then run a foreground `tail -n +<offset> "<progress-path>"` every ~60 s, advancing `<offset>` past the lines already relayed.
+  - **Codex CLI (`shell` / `exec_command`):** Pass `timeout_ms: 900000` for `run` (`600000` for single stages), then run a foreground `tail -n +<offset> "<progress-path>"` every ~60 s the same way.
+  - Post **at most one short status line per poll**, and only for events that are new since the previous poll (e.g. `review: 2/3 models done, deep-review running`); stay silent when nothing new arrived. Stop polling at the completion notification, then continue with Step 4.
 - **Claude Code (`Bash` tool):** Always pass **`dangerouslyDisableSandbox: true`** on every `pr-review.mjs` command that calls `gh`, `git`, or EnMaaS HTTPS endpoints (`run`, `summary`, `review`, `deep-review`, `impact`, `draft`, `learn-repo`, `post`, `submit`), because the sandbox TLS proxy blocks GitHub and EnMaaS certificate verification.
 - **Missing `ENMAAS_API_KEY`:** If `pr-review.mjs` exits non-zero reporting `Missing required environment variable ENMAAS_API_KEY`, stop and ask the user to export `ENMAAS_API_KEY` in their environment.
 

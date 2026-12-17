@@ -597,6 +597,42 @@ describe("pr-review.mjs CLI (runCli)", () => {
     }
   });
 
+  it("accepts --progress-file on stage subcommands and mirrors timestamped events to the file", async (t) => {
+    const { runCli } = await import(CLI_MODULE_URL.href);
+    const dataRoot = makeTempDir(t, "ok-pr-review-cli-progress-");
+    seedPrFixture(dataRoot);
+    const progressPath = join(dataRoot, "logs", "progress.log");
+    const out = createCollector();
+    const err = createCollector();
+
+    const code = await runCli(
+      ["summary", "owner/repo#42", "--progress-file", progressPath, "--data-root", dataRoot, "--json"],
+      {
+        env: { ENMAAS_API_KEY: "test-key" },
+        stdout: out.stream,
+        stderr: err.stream,
+        queryFn: async (modelSpec) => ({
+          ok: true,
+          model: modelSpec.name,
+          content:
+            '# Summary\n\n```json\n{"perspective":"reviewer","scope":{"runDeepReview":false,"runImpact":false,"reason":"small"}}\n```',
+        }),
+      }
+    );
+
+    assert.equal(code, 0);
+    assert.match(err.output, /\[ok-pr-review\] \[summary\] done in \d+s/);
+    const lines = readFileSync(progressPath, "utf8").trimEnd().split("\n");
+    assert.ok(lines.length >= 1, "expected at least one progress-file line");
+    for (const line of lines) {
+      assert.match(line, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z \[ok-pr-review\] /);
+    }
+    assert.ok(
+      lines.some((line) => /\[ok-pr-review\] \[summary\] done in \d+s$/.test(line)),
+      `expected a summary completion event in the progress file, got:\n${lines.join("\n")}`
+    );
+  });
+
   it("aliases `comment` to `draft` without posting, and `post --dry-run` invokes post-comments.sh offline", async (t) => {
     const { runCli } = await import(CLI_MODULE_URL.href);
     const dataRoot = makeTempDir(t, "ok-pr-review-cli-comment-");

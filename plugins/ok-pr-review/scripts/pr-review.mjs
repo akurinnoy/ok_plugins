@@ -24,6 +24,7 @@ import {
   runReviewStage,
   runSummaryStage,
 } from "../lib/pipeline.mjs";
+import { createProgressLogger } from "../lib/progress.mjs";
 
 const POST_COMMENTS_SCRIPT = fileURLToPath(
   new URL("./post-comments.sh", import.meta.url)
@@ -68,6 +69,7 @@ const VALUE_FLAGS = new Set([
   "preset",
   "budget",
   "timeout-ms",
+  "progress-file",
   "data-root",
   "mode",
   "file",
@@ -113,6 +115,7 @@ const USAGE_TEXT = [
   "  --delta                               Incremental re-review mode",
   "  --budget <n>                          Max inline comment budget (default: 12)",
   "  --timeout-ms <ms>                     Per-request EnMaaS timeout in ms (default: 600000)",
+  "  --progress-file <path>                Append timestamped progress events to <path> (always mirrored to stderr)",
   "  --data-root <dir>                     Override data root (default: ${OK_PR_REVIEW_HOME:-${OK_PLUGINS_HOME:-~/.ok-plugins}/ok-pr-review})",
   "  --mode <mode>                         Mode for `post` (pending|comment|request-changes|approve) or `learn-repo` (keep|regenerate|merge)",
   "  --file <path>                         Explicit markdown/JSON payload file for `post`",
@@ -573,10 +576,15 @@ export async function runCli(argv, deps = {}) {
   const stdout = deps.stdout ?? process.stdout;
   const stderr = deps.stderr ?? process.stderr;
   const execFn = deps.execFn ?? defaultExecFn;
-  const logFn = (msg) => writeOut(stderr, `[ok-pr-review] ${msg}`);
 
   try {
     const { help, subcommand, positionals, flags } = parseArgv(argv);
+    const progressLog = createProgressLogger(
+      stderr,
+      typeof flags["progress-file"] === "string" ? flags["progress-file"] : undefined,
+      "ok-pr-review"
+    );
+    const logFn = (msg) => progressLog(`[ok-pr-review] ${msg}`);
 
     if (help) {
       writeOut(stdout, USAGE_TEXT);
@@ -776,6 +784,7 @@ export async function runCli(argv, deps = {}) {
         "preset",
         "mode",
         "timeout-ms",
+        "progress-file",
         "data-root",
         "json",
       ]);
@@ -849,6 +858,7 @@ export async function runCli(argv, deps = {}) {
         "delta",
         "budget",
         "timeout-ms",
+        "progress-file",
         "data-root",
         "json",
       ],
@@ -860,18 +870,41 @@ export async function runCli(argv, deps = {}) {
         "no-impact",
         "delta",
         "timeout-ms",
+        "progress-file",
         "data-root",
         "json",
       ],
-      review: ["preset", "delta", "timeout-ms", "data-root", "json"],
-      "deep-review": ["preset", "delta", "timeout-ms", "data-root", "json"],
-      impact: ["preset", "delta", "timeout-ms", "data-root", "json"],
+      review: [
+        "preset",
+        "delta",
+        "timeout-ms",
+        "progress-file",
+        "data-root",
+        "json",
+      ],
+      "deep-review": [
+        "preset",
+        "delta",
+        "timeout-ms",
+        "progress-file",
+        "data-root",
+        "json",
+      ],
+      impact: [
+        "preset",
+        "delta",
+        "timeout-ms",
+        "progress-file",
+        "data-root",
+        "json",
+      ],
       draft: [
         "preset",
         "budget",
         "no-fact-check",
         "delta",
         "timeout-ms",
+        "progress-file",
         "data-root",
         "json",
       ],
