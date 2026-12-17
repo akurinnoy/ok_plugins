@@ -1,6 +1,6 @@
 {
   "name": "ok-council",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "description": "Cross-model AI Council over EnMaaS (Claude, GPT, Gemini, and RITS open-weights presets) with parallel first opinions, blind peer review, rotating Chairman synthesis, and Chairman benchmarking",
   "author": {
     "name": "Oleksii Kurinnyi"
