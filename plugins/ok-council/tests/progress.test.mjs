@@ -75,3 +75,14 @@ test("createProgressLogger ignores an empty or whitespace filePath", withDir(() 
   log("msg");
   assert.equal(s.text(), "msg\n");
 }));
+
+test("createProgressLogger collapses multi-line messages into one line per event", withDir((dir) => {
+  const file = join(dir, "progress.log");
+  const s = sink();
+  const log = createProgressLogger(s, file, "ok-test");
+  log("first line\nsecond line\n  third line  ");
+  const lines = readFileSync(file, "utf8").trimEnd().split("\n");
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z first line second line third line$/);
+  assert.equal(s.text(), "first line second line third line\n");
+}));

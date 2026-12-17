@@ -30,7 +30,7 @@ export function createProgressLogger(stream, filePath, prefix) {
   }
 
   return (msg) => {
-    const text = String(msg);
+    const text = String(msg).replace(/\s+/g, " ").trim();
     writeLine(`${text}\n`);
     if (target === null) {
       return;

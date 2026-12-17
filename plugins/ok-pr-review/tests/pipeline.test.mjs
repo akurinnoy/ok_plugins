@@ -1647,4 +1647,105 @@ describe("progress narration events", () => {
       fx.cleanup();
     }
   });
+
+  it("emits started and done events for every run-mode stage of runFullPipeline", async () => {
+    const fx = makeFixture();
+    const { lines, logFn } = captureLogFn();
+    const preset = BUILTIN_PRESETS.default;
+    try {
+      await runFullPipeline(
+        baseCtx(fx, {
+          preset,
+          skipFetch: true,
+          flags: { deep: true, impact: true },
+          logFn,
+          queryFn: async (modelSpec, _prompt, qOpts) => {
+            if (qOpts?.stage === "summary") {
+              return okReply(
+                modelSpec,
+                '## Summary\n\nBody.\n\n```json\n{"perspective":"reviewer","scope":{"runDeepReview":true,"runImpact":true,"reason":"broad"}}\n```'
+              );
+            }
+            if (qOpts?.stage === "review" || qOpts?.stage === "reconcile") {
+              return okReply(
+                modelSpec,
+                '## Review\n\nFinding 1.\n\n```json\n{"verdict":"comment","criticalCount":0,"warningCount":1,"suggestionCount":0}\n```'
+              );
+            }
+            if (qOpts?.stage === "deep-review") {
+              return okReply(modelSpec, "## Deep Review\n\nEdge case analysis.\n");
+            }
+            if (qOpts?.stage === "impact") {
+              return okReply(modelSpec, "## Impact\n\nNo system impact.\n");
+            }
+            if (qOpts?.stage === "draft") {
+              return okReply(
+                modelSpec,
+                '## 1. Handle timeout\n**File:** `pkg/reconciler.go:11`\n\nPlease check cancellation.\n\n```json\n{"inlineComments":1,"generalComments":0}\n```'
+              );
+            }
+            if (qOpts?.stage === "split-claims") {
+              return okReply(
+                modelSpec,
+                '{"claims":[{"id":"c1-1","comment":"1. Handle timeout","quote":"Please check cancellation.","kind":"pr-code"}]}'
+              );
+            }
+            if (qOpts?.stage === "verify-claim") {
+              return okReply(
+                modelSpec,
+                '{"id":"c1-1","verdict":"CONFIRMED","evidence":"pr:pkg/reconciler.go:11","correction":""}'
+              );
+            }
+            throw new Error(`Unexpected stage in pipeline: ${qOpts?.stage}`);
+          },
+        })
+      );
+
+      for (const stage of ["summary", "deep-review", "impact", "draft", "fact-check"]) {
+        assert.equal(
+          lines.filter((line) => line === `[${stage}] started`).length,
+          1,
+          `expected one "${stage} started" event; got:\n${lines.join("\n")}`
+        );
+        assert.equal(
+          lines.filter((line) => new RegExp(`^\\[${stage}\\] done in \\d+s$`).test(line)).length,
+          1,
+          `expected one "${stage} done" event; got:\n${lines.join("\n")}`
+        );
+      }
+      for (const spec of preset.reviewers) {
+        assert.equal(
+          lines.filter((line) => line === `[review] ${spec.name} started`).length,
+          1,
+          `expected one started event for ${spec.name}; got:\n${lines.join("\n")}`
+        );
+        assert.equal(
+          lines.filter(
+            (line) =>
+              line.startsWith(`[review] ${spec.name} `) &&
+              /^\[review\] .+ done in \d+s$/.test(line)
+          ).length,
+          1,
+          `expected one done event for ${spec.name}; got:\n${lines.join("\n")}`
+        );
+      }
+      assert.equal(
+        lines.filter((line) => /^\[review\] done in \d+s$/.test(line)).length,
+        1,
+        `expected one aggregate review done event; got:\n${lines.join("\n")}`
+      );
+      assert.equal(
+        lines.filter((line) => line === "[reconcile] started").length,
+        1,
+        `expected one reconcile started event; got:\n${lines.join("\n")}`
+      );
+      assert.equal(
+        lines.filter((line) => /^\[reconcile\] done in \d+s$/.test(line)).length,
+        1,
+        `expected one reconcile done event; got:\n${lines.join("\n")}`
+      );
+    } finally {
+      fx.cleanup();
+    }
+  });
 });
