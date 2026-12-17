@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -90,6 +90,8 @@ test("createProgressLogger collapses multi-line messages into one line per event
 test("createProgressLogger creates the progress file with owner-only permissions", withDir((dir) => {
   const file = join(dir, "progress.log");
   writeFileSync(file, "old\n", { mode: 0o644 });
+  chmodSync(file, 0o644);
+  assert.equal(statSync(file).mode & 0o777, 0o644);
   createProgressLogger(sink(), file, "ok-test");
   assert.equal(statSync(file).mode & 0o777, 0o600);
 }));
