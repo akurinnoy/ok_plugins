@@ -1523,6 +1523,73 @@ describe("progress narration events", () => {
     }
   });
 
+  it("logs a terminal review failure event when every reviewer fails", async () => {
+    const fx = makeFixture();
+    const { lines, logFn } = captureLogFn();
+    const preset = BUILTIN_PRESETS.default;
+    try {
+      await assert.rejects(
+        () =>
+          runReviewStage(
+            baseCtx(fx, {
+              preset,
+              logFn,
+              queryFn: async (modelSpec) => failReply(modelSpec, "HTTP 503"),
+            })
+          ),
+        /All reviewers failed/
+      );
+      assert.equal(
+        lines.filter((line) => /^\[review\] failed in \d+s: all reviewers failed$/.test(line)).length,
+        1,
+        `expected one terminal review failure event; got:\n${lines.join("\n")}`
+      );
+      assert.equal(
+        lines.filter((line) => /^\[review\] done in \d+s$/.test(line)).length,
+        0,
+        `expected no review done event on total failure; got:\n${lines.join("\n")}`
+      );
+    } finally {
+      fx.cleanup();
+    }
+  });
+
+  it("logs a terminal reconcile failure event when synthesis fails", async () => {
+    const fx = makeFixture();
+    const { lines, logFn } = captureLogFn();
+    const preset = BUILTIN_PRESETS.default;
+    try {
+      const res = await runReviewStage(
+        baseCtx(fx, {
+          preset,
+          logFn,
+          queryFn: async (modelSpec, _prompt, qOpts) => {
+            if (qOpts?.stage === "review") {
+              return okReply(
+                modelSpec,
+                '## Review\n\nFinding.\n\n```json\n{"verdict":"comment","criticalCount":0,"warningCount":1,"suggestionCount":0}\n```'
+              );
+            }
+            assert.equal(qOpts?.stage, "reconcile");
+            return failReply(modelSpec, "HTTP 503");
+          },
+        })
+      );
+      assert.equal(res.degraded, true);
+      assert.ok(
+        lines.some((line) => /^\[reconcile\] failed in \d+s: /.test(line)),
+        `expected reconcile failure event; got:\n${lines.join("\n")}`
+      );
+      assert.equal(
+        lines.filter((line) => /^\[reconcile\] done in \d+s$/.test(line)).length,
+        0,
+        `expected no reconcile done event on failure; got:\n${lines.join("\n")}`
+      );
+    } finally {
+      fx.cleanup();
+    }
+  });
+
   it("emits done-in-Xs completion events for summary, deep-review, impact, draft, and learn-repo", async () => {
     const fx = makeFixture();
     const { lines, logFn } = captureLogFn();

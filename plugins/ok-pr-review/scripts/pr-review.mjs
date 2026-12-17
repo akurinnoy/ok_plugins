@@ -994,7 +994,6 @@ export async function runCli(argv, deps = {}) {
     }
 
     if (effectiveSubcommand === "review") {
-      logFn(`[review] Running standard review for ${pr.canonical} (preset=${preset.name})...`);
       const result = await runReviewStage(baseCtx);
       if (flags.json) {
         writeOut(stdout, JSON.stringify({ pr, ...result }, null, 2));
@@ -1008,7 +1007,6 @@ export async function runCli(argv, deps = {}) {
     }
 
     if (effectiveSubcommand === "deep-review") {
-      logFn(`[deep-review] Running deep review for ${pr.canonical}...`);
       const result = await runDeepReviewStage(baseCtx);
       if (flags.json) {
         writeOut(stdout, JSON.stringify({ pr, ...result }, null, 2));
@@ -1022,7 +1020,6 @@ export async function runCli(argv, deps = {}) {
     }
 
     if (effectiveSubcommand === "impact") {
-      logFn(`[impact] Running system impact review for ${pr.canonical}...`);
       const result = await runImpactStage(baseCtx);
       if (flags.json) {
         writeOut(stdout, JSON.stringify({ pr, ...result }, null, 2));
@@ -1036,9 +1033,7 @@ export async function runCli(argv, deps = {}) {
     }
 
     if (effectiveSubcommand === "draft") {
-      logFn(`[draft] Drafting comments for ${pr.canonical}...`);
       const draft = await runDraftStage(baseCtx);
-      logFn(`[fact-check] Running fact-check stage for ${pr.canonical}...`);
       const factCheck = await runFactCheckStage(baseCtx);
       if (typeof factCheck.inlineComments === "number") {
         draft.inlineComments = factCheck.inlineComments;
