@@ -139,6 +139,12 @@ const PARITY_GROUPS = [
       "extractResponsesOutputText",
     ],
   },
+  {
+    name: "progress.mjs shared logger (council, pr-review, issue-cycle)",
+    file: "progress.mjs",
+    plugins: ["ok-council", "ok-pr-review", "ok-issue-cycle"],
+    functions: ["createProgressLogger"],
+  },
 ];
 
 for (const group of PARITY_GROUPS) {
