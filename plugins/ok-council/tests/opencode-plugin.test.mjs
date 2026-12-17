@@ -33,10 +33,24 @@ function walkFiles(dir) {
   return results;
 }
 
-test("index.js exports OpenCode v2 plugin { id: 'ok-council', setup } and registers ok-* skills", async () => {
+test("index.js exports OpenCode v2 plugin { id: 'ok-council', setup } and registers ok-* skills", async (t) => {
   assert.ok(plugin && typeof plugin === "object");
   assert.equal(plugin.id, "ok-council");
   assert.equal(typeof plugin.setup, "function");
+
+  // Point OK_COUNCIL_HOME at a temp dir so setup()'s config bootstrap
+  // never writes into the real ~/.ok-plugins/ok-council/.
+  const tmpHome = mkdtempSync(join(tmpdir(), "ok-council-home-"));
+  const previousHome = process.env.OK_COUNCIL_HOME;
+  process.env.OK_COUNCIL_HOME = tmpHome;
+  t.after(() => {
+    if (previousHome === undefined) {
+      delete process.env.OK_COUNCIL_HOME;
+    } else {
+      process.env.OK_COUNCIL_HOME = previousHome;
+    }
+    rmSync(tmpHome, { recursive: true, force: true });
+  });
 
   const registered = [];
   let transformCalls = 0;
@@ -125,7 +139,21 @@ test("index.js exports OpenCode v2 plugin { id: 'ok-council', setup } and regist
   );
 });
 
-test("plugin.setup fails gracefully when ctx lacks skill.transform or draft.add / transform throws", async () => {
+test("plugin.setup fails gracefully when ctx lacks skill.transform or draft.add / transform throws", async (t) => {
+  // Point OK_COUNCIL_HOME at a temp dir so setup()'s config bootstrap
+  // never writes into the real ~/.ok-plugins/ok-council/.
+  const tmpHome = mkdtempSync(join(tmpdir(), "ok-council-home-"));
+  const previousHome = process.env.OK_COUNCIL_HOME;
+  process.env.OK_COUNCIL_HOME = tmpHome;
+  t.after(() => {
+    if (previousHome === undefined) {
+      delete process.env.OK_COUNCIL_HOME;
+    } else {
+      process.env.OK_COUNCIL_HOME = previousHome;
+    }
+    rmSync(tmpHome, { recursive: true, force: true });
+  });
+
   await assert.doesNotReject(async () => plugin.setup());
   await assert.doesNotReject(async () => plugin.setup(null));
   await assert.doesNotReject(async () => plugin.setup({}));
