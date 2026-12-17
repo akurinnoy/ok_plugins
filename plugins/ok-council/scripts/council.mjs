@@ -36,7 +36,7 @@ const USAGE_TEXT = [
   "  --query-file <path>     Read question / prompt text from file (or pipe via stdin)",
   "  --timeout-ms <ms>       Per-request HTTP timeout in milliseconds (default: 600000)",
   "  --no-review             Skip Phase-2 blind peer review",
-  "  --progress-file <path>  Append timestamped progress events to <path> (always mirrored to stderr)",
+  "  --progress-file <path>  Write timestamped progress events to <path> (re-created on each run; always mirrored to stderr)",
   "  --data-root <dir>       Override data directory (default: ${OK_COUNCIL_HOME:-${OK_PLUGINS_HOME:-~/.ok-plugins}/ok-council})",
   "",
   "Options for `stats`:",

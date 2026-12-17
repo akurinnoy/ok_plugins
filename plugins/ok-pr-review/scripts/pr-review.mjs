@@ -115,7 +115,7 @@ const USAGE_TEXT = [
   "  --delta                               Incremental re-review mode",
   "  --budget <n>                          Max inline comment budget (default: 12)",
   "  --timeout-ms <ms>                     Per-request EnMaaS timeout in ms (default: 600000)",
-  "  --progress-file <path>                Append timestamped progress events to <path> (always mirrored to stderr)",
+  "  --progress-file <path>                Write timestamped progress events to <path> (re-created on each run; always mirrored to stderr)",
   "  --data-root <dir>                     Override data root (default: ${OK_PR_REVIEW_HOME:-${OK_PLUGINS_HOME:-~/.ok-plugins}/ok-pr-review})",
   "  --mode <mode>                         Mode for `post` (pending|comment|request-changes|approve) or `learn-repo` (keep|regenerate|merge)",
   "  --file <path>                         Explicit markdown/JSON payload file for `post`",
@@ -994,7 +994,6 @@ export async function runCli(argv, deps = {}) {
     }
 
     if (effectiveSubcommand === "review") {
-      logFn(`[review] Running standard review for ${pr.canonical} (preset=${preset.name})...`);
       const result = await runReviewStage(baseCtx);
       if (flags.json) {
         writeOut(stdout, JSON.stringify({ pr, ...result }, null, 2));
@@ -1008,7 +1007,6 @@ export async function runCli(argv, deps = {}) {
     }
 
     if (effectiveSubcommand === "deep-review") {
-      logFn(`[deep-review] Running deep review for ${pr.canonical}...`);
       const result = await runDeepReviewStage(baseCtx);
       if (flags.json) {
         writeOut(stdout, JSON.stringify({ pr, ...result }, null, 2));
@@ -1022,7 +1020,6 @@ export async function runCli(argv, deps = {}) {
     }
 
     if (effectiveSubcommand === "impact") {
-      logFn(`[impact] Running system impact review for ${pr.canonical}...`);
       const result = await runImpactStage(baseCtx);
       if (flags.json) {
         writeOut(stdout, JSON.stringify({ pr, ...result }, null, 2));
@@ -1036,9 +1033,7 @@ export async function runCli(argv, deps = {}) {
     }
 
     if (effectiveSubcommand === "draft") {
-      logFn(`[draft] Drafting comments for ${pr.canonical}...`);
       const draft = await runDraftStage(baseCtx);
-      logFn(`[fact-check] Running fact-check stage for ${pr.canonical}...`);
       const factCheck = await runFactCheckStage(baseCtx);
       if (typeof factCheck.inlineComments === "number") {
         draft.inlineComments = factCheck.inlineComments;

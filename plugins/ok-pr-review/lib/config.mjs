@@ -11,7 +11,7 @@ import {
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-export const PLUGIN_VERSION = "2.3.0";
+export const PLUGIN_VERSION = "2.3.1";
 
 export const DEFAULT_BASE_URL = "https://api.enmaas.devshift.net";
 export const DEFAULT_TIMEOUT_MS = 600_000;

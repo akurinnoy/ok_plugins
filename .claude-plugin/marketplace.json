@@ -24,7 +24,7 @@
       },
       "source": "./plugins/ok-prerelease-verification",
       "category": "productivity",
-      "homepage": "https://github.com/akurinnoy/ok-plugins/tree/main/plugins/ok-prerelease-verification"
+      "homepage": "https://github.com/akurinnoy/ok_plugins/tree/main/plugins/ok-prerelease-verification"
     },
     {
       "name": "ok-council",
@@ -34,7 +34,7 @@
       },
       "source": "./plugins/ok-council",
       "category": "productivity",
-      "homepage": "https://github.com/akurinnoy/ok-plugins/tree/main/plugins/ok-council"
+      "homepage": "https://github.com/akurinnoy/ok_plugins/tree/main/plugins/ok-council"
     },
     {
       "name": "ok-issue-cycle",

@@ -138,7 +138,7 @@ node plugins/ok-issue-cycle/scripts/issue-cycle.mjs review --repo <path> --range
 - Stage output is validated (verdict JSON schema; plan structure). On failure the model is re-prompted once, then the stage exits `3` with the raw output in the error.
 - Large diffs passed to `review` are capped (200,000 characters) with an explicit truncation notice in the prompt.
 - `--timeout-ms` defaults to `600000`. `ENMAAS_BASE_URL` overrides the gateway (default `https://api.enmaas.devshift.net`).
-- **Progress:** `spec`, `plan`, and `review` narrate each stage and model call on stderr (`[plan] <model> started`, `[plan] done in <S>s`, `[review] failed in <S>s: ...`); `--progress-file <path>` mirrors the same events to a file, one `<ISO timestamp> <message>` line per event, and the `ok-issue-cycle` skill tails it to relay live status in chat.
+- **Progress:** `spec`, `plan`, and `review` narrate each stage and model call on stderr (`[plan] <model> started`, `[plan] done in <S>s`, `[review] failed in <S>s: ...`); `--progress-file <path>` mirrors the same events to a file, one `<ISO timestamp> <message>` line per event, and the `ok-issue-cycle` skill relays new lines while the run is in flight (`BashOutput` in Claude Code; `tail` in OpenCode and Codex).
 
 **Exit codes (uniform):**
 
@@ -164,7 +164,7 @@ On first run the plugin writes a commented template to `~/.ok-plugins/ok-issue-c
 // Regenerate with: node scripts/issue-cycle.mjs config reset
 {
   // "defaultPreset": "hosted",
-  "$generatedBy": "ok-issue-cycle@2.2.0"
+  "$generatedBy": "ok-issue-cycle@2.2.1"
 }
 ```
 
@@ -173,7 +173,7 @@ To change the default preset, uncomment the single `"defaultPreset"` line and se
 ```jsonc
 {
   "defaultPreset": "anthropic",
-  "$generatedBy": "ok-issue-cycle@2.2.0"
+  "$generatedBy": "ok-issue-cycle@2.2.1"
 }
 ```
 
@@ -238,8 +238,8 @@ Or load from a local checkout in `opencode.jsonc`:
 
 ```text
 plugins/ok-issue-cycle/
-├── .claude-plugin/plugin.json         # Claude Code manifest (v2.2.0)
-├── .codex-plugin/plugin.json          # Codex CLI manifest (v2.2.0)
+├── .claude-plugin/plugin.json         # Claude Code manifest (v2.2.1)
+├── .codex-plugin/plugin.json          # Codex CLI manifest (v2.2.1)
 ├── package.json                       # OpenCode v2 ESM package manifest (zero dependencies)
 ├── index.js                           # OpenCode v2 skill registration + best-effort config bootstrap
 ├── skills/

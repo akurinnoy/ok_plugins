@@ -37,10 +37,12 @@ function isHealthyResponse(res) {
   );
 }
 
-function formatDurationMs(ms) {
-  return ms < 60000
-    ? `${Math.round(ms / 1000)}s`
-    : `${Math.floor(ms / 60000)}m${Math.round((ms % 60000) / 1000)}s`;
+export function formatDurationMs(ms) {
+  const totalSeconds = Math.round(ms / 1000);
+  if (totalSeconds < 60) {
+    return `${totalSeconds}s`;
+  }
+  return `${Math.floor(totalSeconds / 60)}m${totalSeconds % 60}s`;
 }
 
 function renderCouncilMarkdown(record, verdictText) {

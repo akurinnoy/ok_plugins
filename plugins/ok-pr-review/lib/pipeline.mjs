@@ -446,8 +446,6 @@ export async function runReviewStage(ctx) {
       })
     )
   );
-  ctx.logFn?.(`[review] done in ${elapsedSeconds(reviewT0)}s`);
-
   const succeeded = [];
   const errors = [];
   for (let i = 0; i < reviewers.length; i += 1) {
@@ -476,8 +474,10 @@ export async function runReviewStage(ctx) {
   }
 
   if (succeeded.length === 0) {
+    ctx.logFn?.(`[review] failed in ${elapsedSeconds(reviewT0)}s: all reviewers failed`);
     throw new Error(`All reviewers failed: ${errors.join("; ")}`);
   }
+  ctx.logFn?.(`[review] done in ${elapsedSeconds(reviewT0)}s`);
 
   let degraded = succeeded.length < reviewers.length;
   let reconcileFailure = "";
@@ -504,6 +504,9 @@ export async function runReviewStage(ctx) {
       if (!reconcileFailure) {
         reconcileFailure = `reconcile failed: ${reconcileRes?.error || "empty response"}`;
       }
+      ctx.logFn?.(
+        `[reconcile] failed in ${elapsedSeconds(reconcileT0)}s: ${reconcileFailure}`
+      );
       finalRaw = succeeded
         .map((s) => `## Review (${s.model})\n\n${extractTrailingJson(s.content).markdown}`)
         .join("\n\n---\n\n");

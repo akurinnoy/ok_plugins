@@ -175,7 +175,7 @@ node plugins/ok-council/scripts/council.mjs benchmark-chairman --run council-176
 node plugins/ok-council/scripts/council.mjs run --preset balanced --query "..." --progress-file /tmp/ok-council-progress.log
 ```
 
-**Progress:** `run` narrates each phase and model call on stderr; `--progress-file <path>` mirrors the same events to a file, one `<ISO timestamp> <message>` line per event, and the `ok-council` skill tails it to relay live status in chat.
+**Progress:** `run` narrates each phase and model call on stderr; `--progress-file <path>` mirrors the same events to a file, one `<ISO timestamp> <message>` line per event, and the `ok-council` skill relays new lines while the run is in flight (`BashOutput` in Claude Code; `tail` in OpenCode and Codex).
 
 ## Configuration (`~/.ok-plugins/ok-council/config.json`)
 
@@ -188,7 +188,7 @@ On first run the plugin writes a commented template to `~/.ok-plugins/ok-council
 // Regenerate with: node scripts/council.mjs config reset
 {
   // "defaultPreset": "balanced",
-  "$generatedBy": "ok-council@2.3.0"
+  "$generatedBy": "ok-council@2.3.1"
 }
 ```
 
@@ -197,7 +197,7 @@ To change the default preset, uncomment the single `"defaultPreset"` line and se
 ```jsonc
 {
   "defaultPreset": "frontier",
-  "$generatedBy": "ok-council@2.3.0"
+  "$generatedBy": "ok-council@2.3.1"
 }
 ```
 

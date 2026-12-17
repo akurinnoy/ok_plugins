@@ -3,6 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test tests/*.test.mjs"
+    "test": "npm run test:parity && npm run test:plugins",
+    "test:parity": "node --test tests/*.test.mjs",
+    "test:plugins": "npm --prefix plugins/ok-council test && npm --prefix plugins/ok-pr-review test && npm --prefix plugins/ok-issue-cycle test"
   }
 }
