@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 
 // Progress logger shared by all ok-* plugins (byte-identical copies, pinned
@@ -21,7 +21,8 @@ export function createProgressLogger(stream, filePath, prefix) {
     try {
       const absPath = resolve(filePath.trim());
       mkdirSync(dirname(absPath), { recursive: true });
-      writeFileSync(absPath, "", "utf8");
+      writeFileSync(absPath, "", { encoding: "utf8", mode: 0o600 });
+      chmodSync(absPath, 0o600);
       target = absPath;
     } catch (err) {
       target = null;
