@@ -200,6 +200,38 @@ test(
 );
 
 test(
+  "plan --progress-file mirrors timestamped stage events to the file",
+  withDir(async (dir) => {
+    const issueFile = join(dir, "issue.md");
+    const outFile = join(dir, "plan.md");
+    const progressFile = join(dir, "progress.log");
+    writeFileSync(issueFile, "# Issue\nMake a widget.");
+    const io = deps(join(dir, "data"), {
+      queryFn: async () => ({ text: VALID_PLAN }),
+    });
+
+    const code = await runCli(
+      [
+        "plan",
+        "--repo",
+        dir,
+        "--issue",
+        issueFile,
+        "--out",
+        outFile,
+        "--progress-file",
+        progressFile,
+      ],
+      io
+    );
+    assert.equal(code, 0);
+    const progress = readFileSync(progressFile, "utf8");
+    assert.match(progress, /\[ok-issue-cycle\] \[plan\] .+ started$/m);
+    assert.match(progress, /\[ok-issue-cycle\] \[plan\] done in \d+s$/m);
+  })
+);
+
+test(
   "review dispatches to reviewer and propagates changes-requested exit 1",
   withDir(async (dir) => {
     let queriedModel;

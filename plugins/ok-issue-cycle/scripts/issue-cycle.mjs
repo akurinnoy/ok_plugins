@@ -10,6 +10,7 @@ import {
   resolveDataRoot,
   resolvePreset,
 } from "../lib/config.mjs";
+import { createProgressLogger } from "../lib/progress.mjs";
 import {
   runPlanStage,
   runReviewStage,
@@ -28,6 +29,7 @@ const VALUE_FLAGS = new Set([
   "task",
   "preset",
   "timeout-ms",
+  "progress-file",
 ]);
 const BOOLEAN_FLAGS = new Set(["json"]);
 
@@ -37,10 +39,13 @@ const USAGE_TEXT = [
   "Usage:",
   "  node scripts/issue-cycle.mjs presets [--json]",
   "  node scripts/issue-cycle.mjs config reset [--data-root <dir>]",
-  "  node scripts/issue-cycle.mjs spec --repo <path> --issue <file> --verdict <file> --out <file> [--preset <name>] [--timeout-ms <ms>]",
-  "  node scripts/issue-cycle.mjs plan --repo <path> (--spec <file> | --issue <file>) --out <file> [--preset <name>] [--timeout-ms <ms>]",
-  "  node scripts/issue-cycle.mjs review --repo <path> --range <base>..<head> [--task <text>] [--preset <name>] [--timeout-ms <ms>]",
+  "  node scripts/issue-cycle.mjs spec --repo <path> --issue <file> --verdict <file> --out <file> [--preset <name>] [--timeout-ms <ms>] [--progress-file <path>]",
+  "  node scripts/issue-cycle.mjs plan --repo <path> (--spec <file> | --issue <file>) --out <file> [--preset <name>] [--timeout-ms <ms>] [--progress-file <path>]",
+  "  node scripts/issue-cycle.mjs review --repo <path> --range <base>..<head> [--task <text>] [--preset <name>] [--timeout-ms <ms>] [--progress-file <path>]",
   "  node scripts/issue-cycle.mjs --help",
+  "",
+  "Stage options:",
+  "  --progress-file <path>  Append timestamped progress events to <path> (always mirrored to stderr)",
   "",
   "Environment:",
   "  ENMAAS_API_KEY       Required for EnMaaS-backed stages",
@@ -220,7 +225,7 @@ function formatPresetsMarkdown(config) {
 }
 
 async function runStage(subcommand, flags, deps, env, streams) {
-  const allowed = ["repo", "preset", "timeout-ms"];
+  const allowed = ["repo", "preset", "timeout-ms", "progress-file"];
   if (subcommand === "spec") {
     allowed.push("issue", "verdict", "out");
   } else if (subcommand === "plan") {
@@ -259,6 +264,8 @@ async function runStage(subcommand, flags, deps, env, streams) {
     stderr: streams.stderr,
   });
   const preset = resolvePresetCli(config, presetName);
+  const progressFile = optionalFlag(flags, "progress-file");
+  const stageLog = createProgressLogger(streams.stderr, progressFile, "ok-issue-cycle");
   const stageOpts = {
     repoPath,
     preset,
@@ -268,6 +275,7 @@ async function runStage(subcommand, flags, deps, env, streams) {
     queryFn: deps.queryFn,
     stdout: streams.stdout,
     stderr: streams.stderr,
+    log: (msg) => stageLog(`[ok-issue-cycle] ${msg}`),
     ...inputOpts,
   };
 
