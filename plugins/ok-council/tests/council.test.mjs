@@ -23,7 +23,7 @@ import {
   saveCouncilRun,
   loadRunArtifacts,
 } from "../lib/storage.mjs";
-import { runCouncil } from "../lib/council.mjs";
+import { formatDurationMs, runCouncil } from "../lib/council.mjs";
 
 const SAMPLE_VERDICT = (sourcesLine) =>
   [
@@ -845,4 +845,8 @@ test("runCouncil reports a failing model and a failing chairman with timings", a
   } finally {
     rmSync(dataRoot, { recursive: true, force: true });
   }
+});
+
+test("formatDurationMs carries a sub-minute duration that rounds to 60s into minutes", () => {
+  assert.equal(formatDurationMs(59_600), "1m0s");
 });
