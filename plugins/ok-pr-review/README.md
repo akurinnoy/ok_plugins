@@ -157,6 +157,17 @@ After `run` or `draft`, the skill presents the verdict, finding counts, fact-che
 
 **Progress:** `run`, `summary`, `review`, `deep-review`, `impact`, `draft`, and `learn-repo` narrate each stage and model call on stderr; `--progress-file <path>` mirrors the same events to a file, one `<ISO timestamp> <message>` line per event, and the `ok-pr-review` skill relays new lines while the run is in flight (`BashOutput` in Claude Code; `tail` in OpenCode and Codex).
 
+### `ok-pr-review-walkthrough` — Finding-by-Finding Review Walkthrough
+
+A second skill, `ok-pr-review-walkthrough`, turns a finished review draft (`{pr}-comment.md` from `draft`, or your own review pass) into a posted GitHub review through a per-finding conversation. Nothing reaches GitHub that you have not seen and approved word for word:
+
+- Findings are presented one at a time — essence, nuances or options with trade-offs, a recommendation, and the exact draft comment text (small nits may be batched).
+- You decide per finding: post as-is, post modified, skip, or frame as a follow-up issue.
+- Before posting it re-checks the PR: if the head moved (force-push, author fixes), every `file:line` anchor is re-verified on the new head and already-fixed findings are dropped; all existing review threads and issue comments are re-fetched **with pagination** (`per_page=100` / `--paginate`), so no finding duplicates a thread someone else already opened — continue that thread instead.
+- After your one-word go it posts the approved package as a **single `COMMENT` review** via `gh api -X POST repos/<owner>/<repo>/pulls/<n>/reviews` with a `body` + `comments[]` payload built by a script, then verifies the posted comments **with pagination and text search** (a re-send without checking creates real duplicates), cleans up accidental duplicates and stray pending reviews, and hands you the review URL.
+
+Trigger it with *"walk through the findings"*, *"go over the comments"*, *"triage the draft"*, or *"пройдемось по кожній знахідці"*. It is not for incoming review comments on your own PRs — that is `ok-pr-review-triage`.
+
 ### Direct CLI Commands
 
 ```bash
@@ -282,7 +293,8 @@ plugins/ok-pr-review/
 ├── package.json                       # OpenCode v2 ESM package manifest (zero dependencies)
 ├── index.js                           # OpenCode v2 skill registration via ctx.skill.transform
 ├── skills/
-│   └── ok-pr-review/SKILL.md          # Unified PR review skill + human posting gate
+│   ├── ok-pr-review/SKILL.md            # Unified PR review skill + human posting gate
+│   └── ok-pr-review-walkthrough/SKILL.md # Finding-by-finding review walkthrough + COMMENT-review posting
 ├── scripts/
 │   ├── pr-review.mjs                  # Main CLI entrypoint
 │   ├── fetch-summary-data.sh          # Parallel gh summary metadata/files/diff fetcher

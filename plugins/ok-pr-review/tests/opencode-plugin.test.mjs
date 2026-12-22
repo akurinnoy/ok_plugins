@@ -185,7 +185,7 @@ test("plugin.setup registers ok-pr-review with required presets, subcommands, ti
   assert.equal(transformCalls, 1);
   assert.deepEqual(
     registered.map((s) => s.id),
-    ["ok-pr-review"]
+    ["ok-pr-review", "ok-pr-review-walkthrough"]
   );
 
   const [skill] = registered;
@@ -255,6 +255,28 @@ test("plugin.setup registers ok-pr-review with required presets, subcommands, ti
     );
   }
 
+  const [walkthrough] = registered.slice(1);
+  assert.equal(walkthrough.name, "ok-pr-review-walkthrough");
+  assert.ok(walkthrough.description.length > 30);
+  // The description must disambiguate from the incoming-comments skill.
+  assert.ok(
+    walkthrough.description.includes("ok-pr-review-triage"),
+    "Expected walkthrough skill description to name ok-pr-review-triage as the sibling skill"
+  );
+  for (const requiredToken of [
+    "{pr}-comment.md",
+    "pulls/<n>/reviews",
+    '"event": "COMMENT"',
+    "per_page=100",
+    "--paginate",
+    "pulls/comments/<id>",
+  ]) {
+    assert.ok(
+      walkthrough.content.includes(requiredToken),
+      `Expected walkthrough SKILL.md content to include "${requiredToken}"`
+    );
+  }
+
   // Verify draft.add throwing on registered skill logs and resolves cleanly
   const origError = console.error;
   const logged = [];
@@ -273,8 +295,11 @@ test("plugin.setup registers ok-pr-review with required presets, subcommands, ti
         },
       })
     );
-    assert.equal(logged.length, 1);
-    assert.match(logged[0], /\[ok-pr-review\]/);
+    // One logged failure per registered skill; setup still resolves.
+    assert.equal(logged.length, 2);
+    for (const entry of logged) {
+      assert.match(entry, /\[ok-pr-review\]/);
+    }
   } finally {
     console.error = origError;
   }
@@ -396,7 +421,7 @@ test("legacy cleanup, forbidden references, and v2.4.0 manifest parity across ha
       name !== "node_modules" &&
       statSync(join(skillsRoot, name)).isDirectory()
   );
-  assert.deepEqual(skillDirs, ["ok-pr-review"]);
+  assert.deepEqual(skillDirs, ["ok-pr-review", "ok-pr-review-walkthrough"]);
 
   for (const dirName of skillDirs) {
     assert.ok(dirName.startsWith("ok-"));
@@ -407,6 +432,7 @@ test("legacy cleanup, forbidden references, and v2.4.0 manifest parity across ha
 
   const checkedFiles = [
     join(PLUGIN_ROOT, "skills", "ok-pr-review", "SKILL.md"),
+    join(PLUGIN_ROOT, "skills", "ok-pr-review-walkthrough", "SKILL.md"),
     join(PLUGIN_ROOT, "README.md"),
     ...walkFiles(join(PLUGIN_ROOT, "scripts")),
     ...walkFiles(join(PLUGIN_ROOT, "lib")),
