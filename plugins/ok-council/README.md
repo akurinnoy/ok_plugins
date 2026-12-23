@@ -96,14 +96,14 @@ Or point `opencode.jsonc` at a local checkout for development:
 
 ## Built-In Presets
 
-Default preset when unspecified: **`balanced`**.
+Default preset when unspecified: **`hosted`**.
 
 | Preset | Model Name | EnMaaS Wire ID | Protocol | Effort |
 |---|---|---|---|---|
-| **`hosted`** | `inkling-2-small` | `rits/thinkingmachines/Inkling-2-Small` | `openai-chat` | `xhigh` |
+| **`hosted`** _(default)_ | `inkling-2-small` | `rits/thinkingmachines/Inkling-2-Small` | `openai-chat` | `xhigh` |
 | | `muse-spark-open` | `rits/meta-models/Muse-Spark-Open-816B-A42B-NVFP4` | `openai-chat` | — |
 | | `glm-5.3` | `rits/zai-org/glm-5-3` | `openai-chat` | — |
-| **`balanced`** _(default)_ | `claude-sonnet-5.5` | `claude-sonnet-5-5` | `anthropic-messages` | `high` |
+| **`balanced`** | `claude-sonnet-5.5` | `claude-sonnet-5-5` | `anthropic-messages` | `high` |
 | | `gpt-6-luna` | `gpt-6-luna` | `openai-responses` | `xhigh` |
 | | `gemini-4-neon` | `gemini-4-neon` | `openai-chat` | — |
 | | `inkling-2-small` | `rits/thinkingmachines/Inkling-2-Small` | `openai-chat` | `xhigh` |
@@ -116,7 +116,7 @@ Default preset when unspecified: **`balanced`**.
 
 ### Included Skills
 
-- **`ok-council`** — Frames workspace context neutrally, selects a preset (`balanced`, `--hosted`, `--frontier`), runs the 3-phase council in background mode, and returns the synthesized verdict.
+- **`ok-council`** — Frames workspace context neutrally, selects a preset (default `hosted`, or `--balanced`/`--frontier`), runs the 3-phase council in background mode, and returns the synthesized verdict.
 - **`ok-council-stats`** — Reports z-normalized model quality metrics (`stats`) and runs blind Phase-3 Chairman evaluations (`benchmark-chairman`) on saved runs.
 
 ### Selecting a Preset in Chat
@@ -138,12 +138,12 @@ You can pick a preset per prompt with flags, describe it in natural language, or
      @ok-council --hosted Should we cache token lookups in memory or Redis?
      @ok-council --frontier Should we split the operator into two controllers?
      ```
-   - Supported per-run flags: `--hosted`, `--balanced` (default), `--frontier`, `--no-review` (skips Phase-2 peer review), `--chairman <model-name|rotate>`, and `--progress-file <path>`.
+   - Supported per-run flags: `--hosted` (default), `--balanced`, `--frontier`, `--no-review` (skips Phase-2 peer review), `--chairman <model-name|rotate>`, and `--progress-file <path>`.
 
 2. **Natural language (without slash/`@` commands):**
    - *"council this (hosted only): ..."* / *"порадься з радою тільки на хостед моделях: ..."* -> `hosted`
    - *"run a frontier council on: ..."* / *"прожени через frontier раду: ..."* -> `frontier`
-   - *"council this: ..."* / *"порадься з радою: ..."* -> `defaultPreset` (`balanced` unless overridden)
+   - *"council this: ..."* / *"порадься з радою: ..."* -> `defaultPreset` (`hosted` unless overridden)
 
 3. **Change the default preset permanently:**
    Set `"defaultPreset"` in `~/.ok-plugins/ok-council/config.json` (see [Configuration](#configuration-ok-pluginsok-councilconfigjson) below). To check which presets and Chairman settings are currently active, ask *"show council presets"* (runs `council.mjs presets` offline).
@@ -188,7 +188,7 @@ On first run the plugin writes a commented template to `~/.ok-plugins/ok-council
 // Regenerate with: node scripts/council.mjs config reset
 {
   // "defaultPreset": "balanced",
-  "$generatedBy": "ok-council@2.3.1"
+  "$generatedBy": "ok-council@2.4.0"
 }
 ```
 
@@ -197,7 +197,7 @@ To change the default preset, uncomment the single `"defaultPreset"` line and se
 ```jsonc
 {
   "defaultPreset": "frontier",
-  "$generatedBy": "ok-council@2.3.1"
+  "$generatedBy": "ok-council@2.4.0"
 }
 ```
 

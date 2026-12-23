@@ -29,8 +29,8 @@ Choose `--preset <name>` based on user flags or decision stakes:
 
 | Trigger / Stakes | Preset | Models |
 |---|---|---|
-| Default (when unspecified or `--balanced`) | `balanced` | `claude-sonnet-5.5`, `gpt-6-luna`, `gemini-4-neon`, `inkling-2-small` |
-| `--hosted`, "hosted only", or open-weights only | `hosted` | `inkling-2-small`, `muse-spark-open`, `glm-5.3` |
+| Default (when unspecified or `--hosted`), "hosted only", or open-weights only | `hosted` | `inkling-2-small`, `muse-spark-open`, `glm-5.3` |
+| `--balanced` | `balanced` | `claude-sonnet-5.5`, `gpt-6-luna`, `gemini-4-neon`, `inkling-2-small` |
 | `--frontier`, "frontier", or high-stakes / irreversible architecture decisions | `frontier` | `claude-opus-5.5`, `gpt-6.2-astra`, `gemini-4-carbon`, `muse-spark-open` |
 
 Only the built-in presets above exist — there are no user-defined presets. If the user names an unknown preset, `council.mjs run` exits with a descriptive `Unknown preset "<name>". Available presets: ...` error. To see which presets/models are configured, inspect them offline with:
