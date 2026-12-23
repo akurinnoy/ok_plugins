@@ -21,12 +21,12 @@ All artifacts and state live under `${OK_PR_REVIEW_HOME:-${OK_PLUGINS_HOME:-$HOM
 
 ### Criticality-Tiered Presets
 
-Default preset when unspecified: **`default`** (alias **`--mix`**).
+Default preset when unspecified: **`hosted`**.
 
 | Flag / Preset | Natural-Language Triggers | Review Strategy |
 |---|---|---|
-| `default` / `--mix` | Default when unspecified, "mix preset", "cross-model review" | 3-family ensemble (`claude-opus-5.5` + `gpt-6.2-astra` + `gemini-4-carbon`) + `claude-sonnet-5.5` reconciliation/synthesis + `gemini-3.8-flash` mechanical |
-| `--hosted` | "review with hosted models", "hosted only", "open-weights only", "RITS models" | 100% RITS open-weights ensemble (`inkling-2-small` + `muse-spark-open` + `glm-5.3`) + `glm-5.3` synthesis + `deepseek-flash` mechanical |
+| `--mix` | "mix preset", "cross-model review", explicit flagship ensemble | 3-family ensemble (`claude-opus-5.5` + `gpt-6.2-astra` + `gemini-4-carbon`) + `claude-sonnet-5.5` reconciliation/synthesis + `gemini-3.8-flash` mechanical |
+| `--hosted` | Default when unspecified, "review with hosted models", "hosted only", "open-weights only", "RITS models" | 100% RITS open-weights ensemble (`inkling-2-small` + `muse-spark-open` + `glm-5.3`) + `glm-5.3` synthesis + `deepseek-flash` mechanical |
 | `--anthropic` | "use anthropic", "review with Claude", "Anthropic only" | Single-vendor vertical (`claude-opus-5.5` review/deep/impact/verify + `claude-sonnet-5.5` cross-check/synthesis/mechanical) |
 | `--openai` | "use openai", "review with GPT", "OpenAI only" | Single-vendor vertical (`gpt-6.2-astra` review/deep/verify + `gpt-6.2-sol` impact/cross-check + `gpt-6-luna` synthesis + `gpt-5.4-mini` mechanical) |
 | `--google` | "use google", "review with Gemini", "Google only" | Single-vendor vertical (`gemini-4-carbon` review/deep/impact/verify + `gemini-4-neon` cross-check/synthesis + `gemini-3.8-flash` mechanical) |

@@ -331,7 +331,7 @@ describe("pr-review.mjs CLI (runCli)", () => {
       stderr: mdErr.stream,
     });
     assert.equal(codeMd, 0);
-    for (const name of ["default", "hosted", "anthropic", "openai", "google"]) {
+    for (const name of ["mix", "hosted", "anthropic", "openai", "google"]) {
       assert.ok(mdOut.output.includes(name), `expected preset ${name} in markdown output`);
     }
 
@@ -346,7 +346,7 @@ describe("pr-review.mjs CLI (runCli)", () => {
     const parsed = JSON.parse(jsonOut.output);
     assert.deepEqual(
       Object.keys(parsed.presets).sort(),
-      ["anthropic", "default", "google", "hosted", "openai"]
+      ["anthropic", "google", "hosted", "mix", "openai"]
     );
   });
 
