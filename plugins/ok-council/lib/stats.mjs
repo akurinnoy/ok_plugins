@@ -686,6 +686,9 @@ function aggregateBenchmarkEntries(entries) {
       }
 
       item.runsBenchmarked += 1;
+      if (typeof entry.preset === "string") {
+        item.preset = entry.preset;
+      }
       if (cand.failed) {
         item.failures += 1;
       } else if (
@@ -735,6 +738,7 @@ function aggregateBenchmarkEntries(entries) {
 
     leaderboard.push({
       name: item.name,
+      preset: item.preset ?? null,
       runsBenchmarked: item.runsBenchmarked,
       failures: item.failures,
       synthesis,
@@ -863,14 +867,35 @@ export function formatStatsMarkdown(summary, filterPreset, extraOpts = {}) {
   return lines.join("\n");
 }
 
-function renderBenchmarkMarkdown(entries, leaderboard, presetName) {
+function renderBenchmarkMarkdown(entries, leaderboard, meta) {
   const runIds = entries.map((e) => `\`${e.run_id}\``).join(", ");
-  const winner = leaderboard[0]?.composite !== null ? leaderboard[0]?.name : null;
+  const juryPresetName =
+    typeof meta?.juryPresetName === "string" &&
+    meta.juryPresetName.trim().length > 0
+      ? meta.juryPresetName.trim()
+      : "unknown";
+  const explicitCandidates =
+    typeof meta?.candidatesPresetName === "string" &&
+    meta.candidatesPresetName.trim().length > 0
+      ? meta.candidatesPresetName.trim()
+      : null;
+  const winnerRow = leaderboard[0] ?? null;
+  const winner =
+    winnerRow && winnerRow.composite !== null ? winnerRow.name : null;
+  const winnerPreset =
+    winnerRow && typeof winnerRow.preset === "string"
+      ? winnerRow.preset
+      : explicitCandidates ?? juryPresetName;
 
   const lines = [
     "# Blind Chairman Benchmark",
     "",
-    `- **Preset:** \`${presetName}\``,
+    `- **Jury Preset:** \`${juryPresetName}\``,
+    `- **Candidates:** ${
+      explicitCandidates !== null
+        ? `\`${explicitCandidates}\``
+        : "each benchmarked run's own preset"
+    }`,
     `- **Benchmarked Run(s) (${entries.length}):** ${runIds}`,
     ...(winner ? [`- **Recommended Chairman:** \`${winner}\``] : []),
     "",
@@ -902,10 +927,10 @@ function renderBenchmarkMarkdown(entries, leaderboard, presetName) {
       "",
       "## Use the Winner",
       "",
-      "To use the top-ranked model as Chairman for this preset, pass it per run:",
+      "To use the top-ranked model as Chairman for its preset, pass it per run:",
       "",
       "```bash",
-      `node scripts/council.mjs run --preset ${presetName} --chairman ${winner} --query "<your question>"`,
+      `node scripts/council.mjs run --preset ${winnerPreset} --chairman ${winner} --query "<your question>"`,
       "```",
       "",
       "To make the pin permanent, open a plugin PR to change the preset's default chairman."
@@ -930,15 +955,27 @@ export async function benchmarkChairman(opts = {}) {
   const apiKey = opts.apiKey;
   const baseUrl = opts.baseUrl ?? config.baseUrl;
 
-  const presetFilter =
-    typeof opts.presetName === "string" && opts.presetName.trim().length > 0
-      ? opts.presetName.trim()
+  const juryPresetName =
+    typeof opts.juryPresetName === "string" &&
+    opts.juryPresetName.trim().length > 0
+      ? opts.juryPresetName.trim()
+      : undefined;
+  const explicitCandidatesName =
+    typeof opts.candidatesPresetName === "string" &&
+    opts.candidatesPresetName.trim().length > 0
+      ? opts.candidatesPresetName.trim()
       : undefined;
 
-  const councilsJsonlPath = join(dataRoot, "logs", "councils.jsonl");
-  let targetRuns;
-  let preset;
+  // The jury (working models) defaults through the same chain as `run --preset`
+  const juryPreset = resolvePreset(config, juryPresetName);
+  const explicitCandidates = explicitCandidatesName
+    ? resolvePreset(config, explicitCandidatesName)
+    : null;
 
+  const councilsJsonlPath = join(dataRoot, "logs", "councils.jsonl");
+
+  // Run selection: a literal --run <id> or the last N runs, never scoped by preset
+  let targetRuns;
   if (typeof opts.runId === "string" && opts.runId.trim().length > 0) {
     const wantedId = opts.runId.trim();
     const allRuns = loadRuns(dataRoot);
@@ -949,7 +986,6 @@ export async function benchmarkChairman(opts = {}) {
       );
     }
     targetRuns = [match];
-    preset = resolvePreset(config, presetFilter ?? match.preset);
   } else {
     const lastN = opts.last === undefined ? 1 : Number(opts.last);
     if (!Number.isInteger(lastN) || lastN < 1) {
@@ -957,40 +993,39 @@ export async function benchmarkChairman(opts = {}) {
         `Invalid --last value "${opts.last}": expected a positive integer`
       );
     }
-
-    if (presetFilter) {
-      const filteredRuns = loadRuns(dataRoot, { preset: presetFilter });
-      if (filteredRuns.length === 0) {
-        throw new Error(
-          `No logged council runs found in ${councilsJsonlPath} for preset "${presetFilter}"`
-        );
-      }
-      targetRuns = filteredRuns.slice(-lastN);
-      preset = resolvePreset(config, presetFilter);
-    } else {
-      const allRuns = loadRuns(dataRoot);
-      if (allRuns.length === 0) {
-        throw new Error(
-          `No logged council runs found in ${councilsJsonlPath}`
-        );
-      }
-      const latestPreset = allRuns[allRuns.length - 1].preset;
-      const scopedRuns =
-        typeof latestPreset === "string" && latestPreset.trim().length > 0
-          ? allRuns.filter((r) => r.preset === latestPreset)
-          : allRuns;
-      targetRuns = scopedRuns.slice(-lastN);
-      preset = resolvePreset(config, latestPreset);
+    const allRuns = loadRuns(dataRoot);
+    if (allRuns.length === 0) {
+      throw new Error(
+        `No logged council runs found in ${councilsJsonlPath}`
+      );
     }
+    targetRuns = allRuns.slice(-lastN);
   }
 
   const entries = [];
+  const skippedRuns = [];
   const logsDir = join(dataRoot, "logs");
   const benchJsonlPath = join(logsDir, "chairman-benchmarks.jsonl");
-  const activePresetName = preset.name;
 
   for (let runIdx = 0; runIdx < targetRuns.length; runIdx++) {
     const run = targetRuns[runIdx];
+
+    // Candidate panel: an explicit --candidates preset, else the run's own recorded preset
+    let preset;
+    if (explicitCandidates) {
+      preset = explicitCandidates;
+    } else {
+      const runPresetName =
+        typeof run.preset === "string" ? run.preset.trim() : "";
+      if (!runPresetName || !config.presets[runPresetName]) {
+        throw new Error(
+          `Run "${run.run_id}" was recorded with preset "${run.preset}" which is not defined in this plugin version. Pass --candidates <name> to benchmark a current panel on its data. Available presets: ${Object.keys(
+            config.presets
+          ).join(", ")}`
+        );
+      }
+      preset = resolvePreset(config, runPresetName);
+    }
 
     const { opinions, reviews } = loadRunArtifacts(dataRoot, run.run_id);
 
@@ -1018,9 +1053,11 @@ export async function benchmarkChairman(opts = {}) {
     }
 
     if (opinionsArray.length < 2) {
-      throw new Error(
-        `Cannot benchmark run "${run.run_id}": fewer than 2 saved Phase-1 opinions found`
+      onProgress(
+        `Benchmark: skipping run "${run.run_id}" (fewer than 2 saved Phase-1 opinions found)`
       );
+      skippedRuns.push(run.run_id);
+      continue;
     }
 
     const reviewsArray = [];
@@ -1100,11 +1137,11 @@ export async function benchmarkChairman(opts = {}) {
     );
 
     onProgress(
-      `Benchmark (${runIdx + 1}/${targetRuns.length}) [${run.run_id}]: running blind panel evaluation across ${preset.models.length} judges...`
+      `Benchmark (${runIdx + 1}/${targetRuns.length}) [${run.run_id}]: running blind panel evaluation across ${juryPreset.models.length} judges...`
     );
 
     const judgeEntries = await Promise.all(
-      preset.models.map(async (judgeModel) => {
+      juryPreset.models.map(async (judgeModel) => {
         const res = await callModelFn(judgeModel, judgePrompt, {
           apiKey,
           baseUrl,
@@ -1222,7 +1259,7 @@ export async function benchmarkChairman(opts = {}) {
       const diagSuffix =
         judgeDiagnostics.length > 0 ? `\n${judgeDiagnostics.join("\n")}` : "";
       throw new Error(
-        `Chairman benchmark aborted for "${run.run_id}": fewer than 2 judges produced valid non-self scores (${validJudgeCount}/${preset.models.length} valid).${diagSuffix}`
+        `Chairman benchmark aborted for "${run.run_id}": fewer than 2 judges produced valid non-self scores (${validJudgeCount}/${juryPreset.models.length} valid).${diagSuffix}`
       );
     }
 
@@ -1266,6 +1303,7 @@ export async function benchmarkChairman(opts = {}) {
       timestamp: new Date().toISOString(),
       run_id: run.run_id,
       preset: preset.name,
+      jury_preset: juryPreset.name,
       original_chairman: run.chairman ?? null,
       winner: runWinner,
       anon_map: verdictAnonMap,
@@ -1282,14 +1320,21 @@ export async function benchmarkChairman(opts = {}) {
     entries.push(benchEntry);
   }
 
+  if (entries.length === 0) {
+    const skippedSuffix =
+      skippedRuns.length > 0 ? ` Skipped runs: ${skippedRuns.join(", ")}.` : "";
+    throw new Error(
+      `No benchmarkable runs found in ${councilsJsonlPath}.${skippedSuffix}`
+    );
+  }
+
   const leaderboard = aggregateBenchmarkEntries(entries);
   const winner =
     leaderboard[0]?.composite !== null ? leaderboard[0]?.name ?? null : null;
-  const markdown = renderBenchmarkMarkdown(
-    entries,
-    leaderboard,
-    activePresetName
-  );
+  const markdown = renderBenchmarkMarkdown(entries, leaderboard, {
+    juryPresetName: juryPreset.name,
+    candidatesPresetName: explicitCandidates ? explicitCandidates.name : null,
+  });
 
   return {
     entries,

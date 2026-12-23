@@ -150,7 +150,7 @@ You can pick a preset per prompt with flags, describe it in natural language, or
 
 4. **Stats & Chairman benchmarking in chat:**
    - `/ok-council-stats` or `@ok-council-stats` — view model accuracy, insight, win share, latency, and failure rates.
-   - `/ok-council-stats benchmark chairman --last 3 --preset balanced` — run blind Phase-3 Chairman evaluation on recent runs to see which model performs best before pinning one with the per-run `--chairman` flag.
+   - `/ok-council-stats benchmark chairman --last 3` — run blind Phase-3 Chairman evaluation on recent runs to see which model performs best before pinning one with the per-run `--chairman` flag.
 
 ### Direct CLI Commands
 
@@ -163,13 +163,15 @@ node plugins/ok-council/scripts/council.mjs run \
   --preset balanced \
   --query "Should our operator reconcile secrets via controller-runtime watches or periodic polling?"
 
-# View aggregated peer-review & reliability stats (offline)
+# View aggregated peer-review & reliability stats (offline; per-preset breakdown included)
 node plugins/ok-council/scripts/council.mjs stats
-node plugins/ok-council/scripts/council.mjs stats --preset frontier
 
-# Blind-benchmark all models in a preset as Phase-3 Chairman on recent runs
-node plugins/ok-council/scripts/council.mjs benchmark-chairman --last 3 --preset balanced
+# Blind-benchmark models as Phase-3 Chairman on recent runs
+node plugins/ok-council/scripts/council.mjs benchmark-chairman --last 3
 node plugins/ok-council/scripts/council.mjs benchmark-chairman --run council-1765710000000-a1b2c3
+
+# Explicit jury and/or candidate panels (jury defaults to hosted, candidates to each run's own preset)
+node plugins/ok-council/scripts/council.mjs benchmark-chairman --candidates hosted --preset frontier
 
 # Mirror timestamped progress events to a file while the run is in flight
 node plugins/ok-council/scripts/council.mjs run --preset balanced --query "..." --progress-file /tmp/ok-council-progress.log

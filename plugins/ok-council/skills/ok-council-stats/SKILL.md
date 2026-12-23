@@ -23,11 +23,7 @@ Runs completely offline (no `ENMAAS_API_KEY` required) against `${OK_COUNCIL_HOM
 timeout 60 node "<plugin-root>/scripts/council.mjs" stats
 ```
 
-Filter to runs of a preset name recorded in past runs (`hosted`, `balanced`, `frontier`, or any other name found in the historical logs):
-
-```bash
-timeout 60 node "<plugin-root>/scripts/council.mjs" stats --preset balanced
-```
+Aggregates every logged run; the output includes a per-preset breakdown when the history mixes presets. There is no filter flag — `stats` takes no options beyond `--data-root`.
 
 Present the returned Markdown table and highlight notable patterns:
 - **Normalized Peer Quality (`Norm Acc`, `Norm Ins`):** Per-reviewer z-score normalized scores (`1..10`) eliminating harsh/generous reviewer bias, with self-scores excluded.
@@ -36,19 +32,31 @@ Present the returned Markdown table and highlight notable patterns:
 
 ## 2. Run a Blind Chairman Benchmark (`benchmark-chairman`)
 
-Replays saved Phase-1 opinions and Phase-2 peer reviews from historical council run(s), asks **every model in that preset** to synthesize a candidate Phase-3 Chairman verdict in parallel, shuffles them into `Verdict A..N`, and has the full preset panel blindly score each verdict on `synthesis`, `conflict_clarity`, and `actionability` (`1..10`) plus a `best` vote (excluding self-votes).
+Replays saved Phase-1 opinions and Phase-2 peer reviews from historical council run(s), asks **every model of the candidate panel** to synthesize a candidate Phase-3 Chairman verdict in parallel, shuffles them into `Verdict A..N`, and has the **jury preset** blindly score each verdict on `synthesis`, `conflict_clarity`, and `actionability` (`1..10`) plus a `best` vote (excluding self-votes).
+
+Two independent panels:
+
+| Flag | Role | Default |
+|---|---|---|
+| `--preset <name>` | **jury** — the working models that blindly score the verdicts | `hosted` (config `defaultPreset`) |
+| `--candidates <name>` | **candidates** — the panel being measured; each of its models writes a verdict | each benchmarked run's own recorded preset |
+
+Run selection is orthogonal to presets: `--run <run_id>` or `--last N` (default: the most recent run). A run whose recorded preset no longer exists fails with a hint to pass `--candidates`; a run with fewer than 2 saved Phase-1 opinions is skipped with a WARN (an all-skipped selection fails loudly).
 
 Requires `ENMAAS_API_KEY` in the environment. Because this dispatches two full rounds of model calls per benchmarked run over EnMaaS, **always execute in background mode**:
 
 ```bash
-# Benchmark the most recent run (default --last 1)
+# Benchmark the most recent run: candidates = that run's preset, jury = hosted default
 timeout 1200 node "<plugin-root>/scripts/council.mjs" benchmark-chairman
 
-# Benchmark the last N runs (optionally scoped to a preset)
-timeout 1200 node "<plugin-root>/scripts/council.mjs" benchmark-chairman --last 3 --preset balanced
+# Benchmark the last N runs with an explicit jury
+timeout 1200 node "<plugin-root>/scripts/council.mjs" benchmark-chairman --last 3 --preset frontier
+
+# An external jury over a fixed candidate panel (cross-preset)
+timeout 1200 node "<plugin-root>/scripts/council.mjs" benchmark-chairman --candidates hosted --preset frontier
 
 # Benchmark a specific historical run_id
-timeout 1200 node "<plugin-root>/scripts/council.mjs" benchmark-chairman --run <run_id>
+timeout 1200 node "<plugin-root>/scripts/council.mjs" benchmark-chairman --run <run_id> --candidates balanced
 ```
 
 **Harness-specific execution rule:**
@@ -60,10 +68,10 @@ Results are appended to `${OK_COUNCIL_HOME:-${OK_PLUGINS_HOME:-$HOME/.ok-plugins
 
 ## 3. Using the Winning Chairman
 
-By default, every preset uses `"chairman": "rotate"`. When the user wants the benchmark winner (or another preferred model) as Chairman, pass it per run with the `--chairman` flag (config.json can no longer pin a Chairman):
+By default, every preset uses `"chairman": "rotate"`. When the user wants the benchmark winner (or another preferred model) as Chairman, pass it per run with the `--chairman` flag on the winner's own preset (config.json can no longer pin a Chairman):
 
 ```bash
-timeout 1200 node "<plugin-root>/scripts/council.mjs" run --preset balanced --chairman <winner> --query "<question>"
+timeout 1200 node "<plugin-root>/scripts/council.mjs" run --preset <winner's preset> --chairman <winner> --query "<question>"
 ```
 
 Notes:

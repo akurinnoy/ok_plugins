@@ -25,7 +25,7 @@ const USAGE_TEXT = [
   "Subcommands:",
   "  run                 Run a 3-phase AI Council session and print the Markdown verdict",
   "  stats               Print aggregated model quality & peer-review statistics (offline)",
-  "  benchmark-chairman  Blind-benchmark all preset models as Phase-3 Chairman on saved runs",
+  "  benchmark-chairman  Blind-benchmark candidate panels as Phase-3 Chairman on saved runs",
   "  presets             List available council presets and member models (offline)",
   "  config reset        Back up config.json and regenerate the commented template (offline)",
   "",
@@ -40,13 +40,13 @@ const USAGE_TEXT = [
   "  --data-root <dir>       Override data directory (default: ${OK_COUNCIL_HOME:-${OK_PLUGINS_HOME:-~/.ok-plugins}/ok-council})",
   "",
   "Options for `stats`:",
-  "  --preset <name>         Filter runs by preset name",
-  "  --data-root <dir>       Override data directory",
+  "  --data-root <dir>       Override data directory (aggregates all logged runs; per-preset breakdown included)",
   "",
   "Options for `benchmark-chairman`:",
   "  --run <run_id>          Benchmark a specific historical council run_id",
   "  --last <N>              Benchmark the most recent N runs (default: 1)",
-  "  --preset <name>         Filter runs / resolve preset by name",
+  "  --preset <name>         Jury preset that blindly scores candidate verdicts (default: hosted)",
+  "  --candidates <name>     Candidate panel that synthesizes verdicts (default: each run's own preset)",
   "  --timeout-ms <ms>       Per-request HTTP timeout in milliseconds",
   "  --data-root <dir>       Override data directory",
   "",
@@ -82,6 +82,7 @@ function parseArgv(rawArgs) {
   const booleanFlags = new Set(["no-review", "help"]);
   const valueFlags = new Set([
     "preset",
+    "candidates",
     "chairman",
     "query",
     "query-file",
@@ -318,21 +319,14 @@ async function main() {
   }
 
   if (subcommand === "stats") {
-    assertAllowedFlags("stats", flags, ["preset", "data-root"]);
-    const presetFilter =
-      typeof flags.preset === "string" && flags.preset.trim().length > 0
-        ? flags.preset.trim()
-        : undefined;
+    assertAllowedFlags("stats", flags, ["data-root"]);
     const runs = loadRuns(dataRoot, {
-      preset: presetFilter,
       onWarn: (warnMsg) => process.stderr.write(`[ok-council] WARN: ${warnMsg}\n`),
     });
     const summary = computeStats(runs);
-    const chairmanBenchmarks = loadChairmanBenchmarks(dataRoot, {
-      preset: presetFilter,
-    });
+    const chairmanBenchmarks = loadChairmanBenchmarks(dataRoot);
     writeMarkdownStdout(
-      formatStatsMarkdown(summary, presetFilter, { chairmanBenchmarks })
+      formatStatsMarkdown(summary, undefined, { chairmanBenchmarks })
     );
     return;
   }
@@ -409,6 +403,7 @@ async function main() {
       "run",
       "last",
       "preset",
+      "candidates",
       "timeout-ms",
       "data-root",
     ]);
@@ -431,7 +426,8 @@ async function main() {
       config,
       runId: flags.run,
       last: lastN,
-      presetName: flags.preset,
+      juryPresetName: flags.preset,
+      candidatesPresetName: flags.candidates,
       apiKey,
       baseUrl: config.baseUrl,
       timeoutMs: timeoutOverride ?? config.timeoutMs,
