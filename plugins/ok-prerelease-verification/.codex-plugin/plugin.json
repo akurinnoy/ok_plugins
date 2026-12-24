@@ -1,0 +1,10 @@
+{
+  "name": "ok-prerelease-verification",
+  "version": "1.0.0",
+  "description": "PR readiness assessment for any GitHub repo, plus DWO prerelease verification checklist generator",
+  "author": {
+    "name": "Oleksii Kurinnyi"
+  },
+  "skills": "./skills/",
+  "hooks": {}
+}
