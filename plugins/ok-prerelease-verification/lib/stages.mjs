@@ -327,8 +327,11 @@ function parseLinkedIssues(body) {
     return [];
   }
   const numbers = new Set();
+  // All nine GitHub closing keywords (close/closes/closed, fix/fixes/fixed,
+  // resolve/resolves/resolved), case-insensitive, with GitHub's optional
+  // colon form ("Fixes: #123").
   for (const match of body.matchAll(
-    /\b(?:Fixes|Closes|Resolves)\s+#(\d+)/gi
+    /\b(?:fix(?:es|ed)?|close[sd]?|resolve[sd]?)\s*:?\s*#(\d+)/gi
   )) {
     numbers.add(Number(match[1]));
   }

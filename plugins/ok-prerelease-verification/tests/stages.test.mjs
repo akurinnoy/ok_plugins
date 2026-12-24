@@ -487,6 +487,24 @@ test("fetchPrInputs strips comments from prJson and caps payloads", async () => 
   ]);
 });
 
+test("parseLinkedIssues accepts all GitHub closing-keyword forms", async () => {
+  const execFn = makeExecFn({
+    prJson: {
+      ...PR_JSON,
+      body: "Fixed: #200\n\nclose #201 and Resolved #202.\n\nFixes #100",
+    },
+  });
+  const inputs = await fetchPrInputs({
+    ref: { owner: "devfile", repo: "devworkspace-operator", number: 123 },
+    withComments: false,
+    execFn,
+  });
+  assert.deepEqual(
+    inputs.issues.map((i) => i.number).sort((a, b) => a - b),
+    [100, 200, 201, 202]
+  );
+});
+
 test("fetchPrInputs caps the PR body after parsing linked issues", async () => {
   const longBody = `Huge body.\n\nFixes #100\n\n${"bloat ".repeat(10_000)}`;
   const execFn = makeExecFn({
