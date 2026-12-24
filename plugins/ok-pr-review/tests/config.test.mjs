@@ -51,10 +51,10 @@ test("constants and deep-frozen catalog/presets", () => {
   assert.equal(Object.isFrozen(MODEL_CATALOG), true);
   assert.equal(Object.isFrozen(MODEL_CATALOG["claude-opus-5.5"]), true);
   assert.equal(Object.isFrozen(BUILTIN_PRESETS), true);
-  assert.equal(Object.isFrozen(BUILTIN_PRESETS.default), true);
-  assert.equal(Object.isFrozen(BUILTIN_PRESETS.default.reviewers), true);
-  assert.equal(Object.isFrozen(BUILTIN_PRESETS.default.reviewers[0]), true);
-  assert.equal(Object.isFrozen(BUILTIN_PRESETS.default.deepReview), true);
+  assert.equal(Object.isFrozen(BUILTIN_PRESETS.mix), true);
+  assert.equal(Object.isFrozen(BUILTIN_PRESETS.mix.reviewers), true);
+  assert.equal(Object.isFrozen(BUILTIN_PRESETS.mix.reviewers[0]), true);
+  assert.equal(Object.isFrozen(BUILTIN_PRESETS.mix.deepReview), true);
 });
 
 test("MODEL_CATALOG matches all 13 verified EnMaaS models from Spec Section 3", () => {
@@ -149,16 +149,16 @@ test("MODEL_CATALOG matches all 13 verified EnMaaS models from Spec Section 3", 
   assert.deepEqual(MODEL_CATALOG, expected);
 });
 
-test("BUILTIN_PRESETS matches all 5 criticality-tiered stage mappings and mix alias", () => {
+test("BUILTIN_PRESETS matches all 5 criticality-tiered stage mappings", () => {
   assert.deepEqual(Object.keys(BUILTIN_PRESETS), [
-    "default",
+    "mix",
     "hosted",
     "anthropic",
     "openai",
     "google",
   ]);
 
-  assert.equal(BUILTIN_PRESETS.default.reviewers.length, 3);
+  assert.equal(BUILTIN_PRESETS.mix.reviewers.length, 3);
   assert.equal(BUILTIN_PRESETS.hosted.reviewers.length, 3);
   assert.equal(BUILTIN_PRESETS.anthropic.reviewers.length, 1);
   assert.equal(BUILTIN_PRESETS.openai.reviewers.length, 1);
@@ -175,8 +175,8 @@ test("BUILTIN_PRESETS matches all 5 criticality-tiered stage mappings and mix al
     mechanical: preset.mechanical.name,
   });
 
-  assert.deepEqual(summarize(BUILTIN_PRESETS.default), {
-    name: "default",
+  assert.deepEqual(summarize(BUILTIN_PRESETS.mix), {
+    name: "mix",
     reviewers: ["claude-opus-5.5", "gpt-6.2-astra", "gemini-4-carbon"],
     deepReview: "claude-opus-5.5",
     impact: "gpt-6.2-astra",
@@ -233,19 +233,24 @@ test("BUILTIN_PRESETS matches all 5 criticality-tiered stage mappings and mix al
   const dir = makeDataRoot("ok-pr-review-builtin-");
   try {
     const cfg = loadConfig({ dataRoot: dir, env: {}, homeDir: dir });
-    assert.equal(cfg.defaultPreset, "default");
+    assert.equal(cfg.defaultPreset, "hosted");
     assert.deepEqual(cfg.overrides, []);
-    assert.equal(resolvePreset(cfg).name, "default");
-    assert.equal(resolvePreset(cfg, "mix").name, "default");
-    assert.deepEqual(resolvePreset(cfg, "mix"), resolvePreset(cfg, "default"));
+    assert.equal(resolvePreset(cfg).name, "hosted");
+    assert.equal(resolvePreset(cfg, "mix").name, "mix");
     assert.throws(() => resolvePreset(cfg, "nonexistent"), /Unknown preset/);
 
+    // The removed "default" preset name fails loudly with a rename hint
+    assert.throws(
+      () => resolvePreset(cfg, "default"),
+      /Unknown preset "default"\. The "default" preset was renamed to "mix" in 2\.4\.0\. Available presets: mix, hosted, anthropic, openai, google/
+    );
+
     // Mutating resolved preset or config must not mutate BUILTIN_PRESETS
-    const resolved = resolvePreset(cfg, "default");
+    const resolved = resolvePreset(cfg, "mix");
     resolved.reviewers.pop();
     resolved.deepReview.effort = "low";
-    assert.equal(BUILTIN_PRESETS.default.reviewers.length, 3);
-    assert.equal(BUILTIN_PRESETS.default.deepReview.effort, "medium");
+    assert.equal(BUILTIN_PRESETS.mix.reviewers.length, 3);
+    assert.equal(BUILTIN_PRESETS.mix.deepReview.effort, "medium");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -298,8 +303,8 @@ test("PLUGIN_VERSION matches package.json", () => {
   const pkg = JSON.parse(
     readFileSync(new URL("../package.json", import.meta.url), "utf8")
   );
-  assert.equal(PLUGIN_VERSION, "2.3.1");
-  assert.equal(pkg.version, "2.3.1");
+  assert.equal(PLUGIN_VERSION, "2.4.0");
+  assert.equal(pkg.version, "2.4.0");
   assert.equal(pkg.version, PLUGIN_VERSION);
 });
 
@@ -326,19 +331,19 @@ test("CONFIG_TEMPLATE round-trips: as-shipped parses to the stamp only; uncommen
   // As shipped: the only active key is the version stamp; the commented
   // defaultPreset line (trailing comma inside the comment) must strip away.
   assert.deepEqual(JSON.parse(stripJsoncComments(CONFIG_TEMPLATE)), {
-    $generatedBy: "ok-pr-review@2.3.1",
+    $generatedBy: "ok-pr-review@2.4.0",
   });
 
   // Uncommenting the single template line must yield valid JSON, because the
   // trailing comma lives inside the comment and precedes the active stamp.
   const uncommented = CONFIG_TEMPLATE.replace(
-    '// "defaultPreset": "default",',
-    '"defaultPreset": "default",'
+    '// "defaultPreset": "mix",',
+    '"defaultPreset": "mix",'
   );
   assert.notEqual(uncommented, CONFIG_TEMPLATE);
   assert.deepEqual(JSON.parse(stripJsoncComments(uncommented)), {
-    defaultPreset: "default",
-    $generatedBy: "ok-pr-review@2.3.1",
+    defaultPreset: "mix",
+    $generatedBy: "ok-pr-review@2.4.0",
   });
 });
 
@@ -511,15 +516,25 @@ test("loadConfig honors defaultPreset and keeps strict validation", () => {
     assert.deepEqual(cfg.overrides, ["defaultPreset"]);
     assert.equal(resolvePreset(cfg).name, "hosted");
 
-    // "mix" alias still resolves to the default preset
+    // "mix" now names the preset directly
     writeFileSync(
       join(dir, "config.json"),
       JSON.stringify({ defaultPreset: "mix" })
     );
     const mixCfg = loadConfig({ dataRoot: dir, env: {}, homeDir: dir });
-    assert.equal(mixCfg.defaultPreset, "default");
+    assert.equal(mixCfg.defaultPreset, "mix");
     assert.deepEqual(mixCfg.overrides, ["defaultPreset"]);
-    assert.equal(resolvePreset(mixCfg).name, "default");
+    assert.equal(resolvePreset(mixCfg).name, "mix");
+
+    // The removed "default" preset value fails loudly with a rename hint
+    writeFileSync(
+      join(dir, "config.json"),
+      JSON.stringify({ defaultPreset: "default" })
+    );
+    assert.throws(
+      () => loadConfig({ dataRoot: dir, env: {}, homeDir: dir }),
+      /Unknown defaultPreset "default"\. The "default" preset was renamed to "mix" in 2\.4\.0\. Available presets: mix, hosted, anthropic, openai, google/
+    );
 
     // Unknown preset value still throws the descriptive error listing presets
     writeFileSync(
@@ -528,7 +543,7 @@ test("loadConfig honors defaultPreset and keeps strict validation", () => {
     );
     assert.throws(
       () => loadConfig({ dataRoot: dir, env: {}, homeDir: dir }),
-      /Unknown defaultPreset "bogus"\. Available presets: default, hosted, anthropic, openai, google/
+      /Unknown defaultPreset "bogus"\. Available presets: mix, hosted, anthropic, openai, google/
     );
 
     // Non-string defaultPreset still throws
@@ -551,7 +566,7 @@ test("loadConfig honors defaultPreset and keeps strict validation", () => {
         homeDir: fresh,
         stderr,
       });
-      assert.equal(freshCfg.defaultPreset, "default");
+      assert.equal(freshCfg.defaultPreset, "hosted");
       assert.deepEqual(freshCfg.overrides, []);
       assert.equal(
         readFileSync(join(fresh, "config.json"), "utf8"),
@@ -659,7 +674,7 @@ test("loadConfig warns on unknown keys and stays silent on $-metadata", () => {
     );
     const { stderr, text } = captureStderr();
     const cfg = loadConfig({ dataRoot: dir, env: {}, homeDir: dir, stderr });
-    assert.equal(cfg.defaultPreset, "default");
+    assert.equal(cfg.defaultPreset, "hosted");
     assert.deepEqual(cfg.overrides, []);
 
     const errText = text();
@@ -671,7 +686,7 @@ test("loadConfig warns on unknown keys and stays silent on $-metadata", () => {
     );
     assert.ok(
       errText.includes(
-        "[ok-pr-review] note: config.json was generated by ok-pr-review@2.0.0; this is ok-pr-review@2.3.1. Run `node scripts/pr-review.mjs config reset` to regenerate."
+        "[ok-pr-review] note: config.json was generated by ok-pr-review@2.0.0; this is ok-pr-review@2.4.0. Run `node scripts/pr-review.mjs config reset` to regenerate."
       ),
       `Expected version-mismatch note in stderr, got: ${errText}`
     );
@@ -683,7 +698,7 @@ test("loadConfig warns on unknown keys and stays silent on $-metadata", () => {
     // A stamp matching the current version produces no note
     writeFileSync(
       join(dir, "config.json"),
-      JSON.stringify({ $generatedBy: "ok-pr-review@2.3.1", $extra: "meta" })
+      JSON.stringify({ $generatedBy: "ok-pr-review@2.4.0", $extra: "meta" })
     );
     const { stderr: stderr2, text: text2 } = captureStderr();
     const cfg2 = loadConfig({ dataRoot: dir, env: {}, homeDir: dir, stderr: stderr2 });
@@ -723,7 +738,7 @@ test("loadConfig throws descriptive errors on malformed JSON, non-object JSON, o
     writeFileSync(cfgPath, JSON.stringify({ defaultPreset: "nope" }));
     assert.throws(
       () => loadConfig({ dataRoot: dir, env: {}, homeDir: dir }),
-      /Unknown defaultPreset "nope"\. Available presets: default, hosted, anthropic, openai, google/
+      /Unknown defaultPreset "nope"\. Available presets: mix, hosted, anthropic, openai, google/
     );
 
     // 5. JSONC comments in an otherwise valid config parse fine
@@ -733,7 +748,7 @@ test("loadConfig throws descriptive errors on malformed JSON, non-object JSON, o
         "{",
         "  // pick the default preset",
         '  "defaultPreset": "google",',
-        '  "$generatedBy": "ok-pr-review@2.3.1"',
+        '  "$generatedBy": "ok-pr-review@2.4.0"',
         "}",
       ].join("\n")
     );
@@ -756,13 +771,13 @@ test("ENMAAS_BASE_URL override and BUILTIN_PRESETS immutability", () => {
     assert.equal(envCfg.baseUrl, "https://mock.enmaas.local");
 
     // Mutating returned config or resolved preset must not mutate BUILTIN_PRESETS
-    envCfg.presets.default.reviewers.pop();
-    envCfg.presets.default.deepReview.effort = "low";
+    envCfg.presets.mix.reviewers.pop();
+    envCfg.presets.mix.deepReview.effort = "low";
     const resolved = resolvePreset(envCfg, "hosted");
     resolved.reviewers.pop();
 
-    assert.equal(BUILTIN_PRESETS.default.reviewers.length, 3);
-    assert.equal(BUILTIN_PRESETS.default.deepReview.effort, "medium");
+    assert.equal(BUILTIN_PRESETS.mix.reviewers.length, 3);
+    assert.equal(BUILTIN_PRESETS.mix.deepReview.effort, "medium");
     assert.equal(BUILTIN_PRESETS.hosted.reviewers.length, 3);
   } finally {
     rmSync(dir, { recursive: true, force: true });

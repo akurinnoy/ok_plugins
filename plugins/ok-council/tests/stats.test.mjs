@@ -530,6 +530,7 @@ test("benchmarkChairman: parallel candidate synthesis, Verdict A..N anonymizatio
     const entry1 = singleRes.entries[0];
     assert.equal(entry1.run_id, "council-2001-111111");
     assert.equal(entry1.preset, "hosted");
+    assert.equal(entry1.jury_preset, "hosted");
     assert.equal(entry1.winner, "muse-spark-open");
 
     // Verify self-vote exclusion on scores and `best`
@@ -552,18 +553,23 @@ test("benchmarkChairman: parallel candidate synthesis, Verdict A..N anonymizatio
     assert.equal(entry1.candidates["muse-spark-open"].best_votes, 2);
     assert.ok(Math.abs(entry1.candidates["muse-spark-open"].composite - 9) < 1e-6);
 
-    // 2) Benchmark `--last 2` runs and verify combined leaderboard + JSONL persistence
+    // 2) Benchmark `--last 2` runs: no filter, default jury (config preset = hosted),
+    //    candidates default to each run's own recorded preset (hosted here)
     const multiRes = await benchmarkChairman({
       dataRoot,
       config,
       last: 2,
-      presetName: "hosted",
       apiKey: "test-key",
       baseUrl: "https://api.enmaas.devshift.net",
       callModelFn: mockCallModel,
     });
 
     assert.equal(multiRes.entries.length, 2);
+    assert.match(multiRes.markdown, /\*\*Jury Preset:\*\* `hosted`/);
+    assert.match(
+      multiRes.markdown,
+      /\*\*Candidates:\*\* each benchmarked run's own preset/
+    );
     assert.match(multiRes.markdown, /muse-spark-open/);
     assert.match(multiRes.markdown, /inkling-2-small/);
     assert.match(multiRes.markdown, /glm-5\.3/);
@@ -760,14 +766,41 @@ test("council.mjs CLI: presets, offline stats, missing ENMAAS_API_KEY exit code 
       );
       assert.doesNotMatch(e2eResult.stdout, /\[ok-council\] Phase/);
 
-      // Populate stats run after e2e run
+      // Populate stats run after e2e run (no filter flag; per-preset breakdown in output)
       const populatedStats = spawnSync(
         process.execPath,
-        [CLI_PATH, "stats", "--preset", "hosted", "--data-root", dataRoot],
+        [CLI_PATH, "stats", "--data-root", dataRoot],
         { env: envWithoutKey, encoding: "utf8" }
       );
       assert.equal(populatedStats.status, 0);
       assert.match(populatedStats.stdout, /inkling-2-small/);
+
+      // `stats --preset` was removed in 2.4.0: loud flag rejection, not silent filtering
+      const legacyFilterStats = spawnSync(
+        process.execPath,
+        [CLI_PATH, "stats", "--preset", "hosted", "--data-root", dataRoot],
+        { env: envWithoutKey, encoding: "utf8" }
+      );
+      assert.equal(legacyFilterStats.status, 2);
+      assert.match(legacyFilterStats.stderr, /not supported by "stats"/);
+
+      // `benchmark-chairman --candidates` must parse (the generic parser's
+      // valueFlags allowlist) and fail later on the missing API key, not on
+      // "Unknown flag"
+      const candidatesFlagRun = spawnSync(
+        process.execPath,
+        [
+          CLI_PATH,
+          "benchmark-chairman",
+          "--candidates",
+          "hosted",
+          "--data-root",
+          dataRoot,
+        ],
+        { env: envWithoutKey, encoding: "utf8" }
+      );
+      assert.equal(candidatesFlagRun.status, 2);
+      assert.match(candidatesFlagRun.stderr, /ENMAAS_API_KEY/);
 
       // Stdin piping for `run` + `--help` check
       const helpRun = spawnSync(process.execPath, [CLI_PATH, "--help"], {
@@ -776,6 +809,7 @@ test("council.mjs CLI: presets, offline stats, missing ENMAAS_API_KEY exit code 
       });
       assert.equal(helpRun.status, 0);
       assert.match(helpRun.stdout, /benchmark-chairman/);
+      assert.match(helpRun.stdout, /--candidates/);
       assert.doesNotMatch(
         helpRun.stdout,
         /\bcustom\b/,
@@ -1030,7 +1064,7 @@ test("parseJudgeScores: extracts last JSON block, normalizes Verdict prefixes, c
   });
 });
 
-test("benchmarkChairman: scopes multi-preset logs to latest preset, supports --run <id> --preset <other>, and aborts without writing JSONL when judges fail or emit unparseable scores", async () => {
+test("benchmarkChairman: literal last-N selection with per-run candidates, explicit jury/candidates presets, legacy-preset hint, artifact-broken skip, and judge-failure aborts without writing JSONL", async () => {
   const dataRoot = mkdtempSync(join(tmpdir(), "ok-council-bench-edge-"));
   try {
     const config = loadConfig({ dataRoot, env: {} });
@@ -1351,11 +1385,10 @@ test("benchmarkChairman: scopes multi-preset logs to latest preset, supports --r
       };
     };
 
-    // 2. Multi-preset `councils.jsonl` with `last: 2` and NO `presetName`:
-    //    Latest run is `council-3005-bal3` (`balanced`), preceded by `council-3004-hosted2` (`hosted`),
-    //    preceded by `council-3003-bal2` (`balanced`).
-    //    Must scope to `balanced` and benchmark `[council-3003-bal2, council-3005-bal3]` ONLY!
-    const scopedRes = await benchmarkChairman({
+    // 2. Multi-preset `councils.jsonl` with `last: 2` and NO explicit candidates:
+    //    selects the literal last 2 runs regardless of preset; each run's own
+    //    panel are the candidates; the jury defaults to the config preset (hosted).
+    const mixedRes = await benchmarkChairman({
       dataRoot,
       config,
       last: 2,
@@ -1365,29 +1398,44 @@ test("benchmarkChairman: scopes multi-preset logs to latest preset, supports --r
     });
 
     assert.deepEqual(
-      scopedRes.entries.map((e) => e.run_id),
-      ["council-3003-bal2", "council-3005-bal3"]
+      mixedRes.entries.map((e) => e.run_id),
+      ["council-3004-hosted2", "council-3005-bal3"]
     );
-    assert.equal(scopedRes.winner, "gpt-6-luna");
-    assert.doesNotMatch(scopedRes.markdown, /muse-spark-open/);
-    assert.match(scopedRes.markdown, /`balanced`/);
+    assert.deepEqual(
+      Object.keys(mixedRes.entries[0].candidates).sort(),
+      ["glm-5.3", "inkling-2-small", "muse-spark-open"]
+    );
+    assert.deepEqual(
+      Object.keys(mixedRes.entries[1].candidates).sort(),
+      ["claude-sonnet-5.5", "gemini-4-neon", "gpt-6-luna", "inkling-2-small"]
+    );
+    assert.equal(mixedRes.entries[0].preset, "hosted");
+    assert.equal(mixedRes.entries[0].jury_preset, "hosted");
+    assert.equal(mixedRes.entries[1].preset, "balanced");
+    assert.equal(mixedRes.entries[1].jury_preset, "hosted");
+    assert.equal(mixedRes.winner, "gpt-6-luna");
+    assert.match(mixedRes.markdown, /\*\*Jury Preset:\*\* `hosted`/);
     assert.match(
-      scopedRes.markdown,
+      mixedRes.markdown,
+      /\*\*Candidates:\*\* each benchmarked run's own preset/
+    );
+    assert.match(
+      mixedRes.markdown,
       /--preset balanced --chairman gpt-6-luna/,
-      "Winner section must show the per-run --chairman pin command"
+      "Winner section must pin the winner from its own (candidates) panel"
     );
     assert.ok(
-      !scopedRes.markdown.includes('"presets"'),
+      !mixedRes.markdown.includes('"presets"'),
       'Benchmark output must not recommend writing the removed "presets" key'
     );
 
-    // 3. `--run <hosted_run_id> --preset balanced`:
-    //    Finds `council-3001-hosted` across all runs and benchmarks the `balanced` preset models on it!
+    // 3. `--run <hosted_run_id>` with an explicit candidates panel:
+    //    `balanced` candidates synthesize verdicts from hosted data; jury stays default hosted.
     const crossPresetRes = await benchmarkChairman({
       dataRoot,
       config,
       runId: "council-3001-hosted",
-      presetName: "balanced",
+      candidatesPresetName: "balanced",
       apiKey: "test-key",
       baseUrl: "https://api.enmaas.devshift.net",
       callModelFn: makeValidBenchMock(),
@@ -1396,6 +1444,7 @@ test("benchmarkChairman: scopes multi-preset logs to latest preset, supports --r
     assert.equal(crossPresetRes.entries.length, 1);
     assert.equal(crossPresetRes.entries[0].run_id, "council-3001-hosted");
     assert.equal(crossPresetRes.entries[0].preset, "balanced");
+    assert.equal(crossPresetRes.entries[0].jury_preset, "hosted");
     assert.deepEqual(
       Object.keys(crossPresetRes.entries[0].candidates).sort(),
       [
@@ -1404,6 +1453,224 @@ test("benchmarkChairman: scopes multi-preset logs to latest preset, supports --r
         "gpt-6-luna",
         "inkling-2-small",
       ]
+    );
+
+    // 4. Explicit `--preset` jury with default (run's own) candidates:
+    //    a `balanced` jury judges the `hosted` candidates of run 3001;
+    //    inkling-2-small sits on both sides of the bench and must not score its own verdict.
+    const phaseCalls = { synthesis: [], judging: [] };
+    const juryRes = await benchmarkChairman({
+      dataRoot,
+      config,
+      runId: "council-3001-hosted",
+      juryPresetName: "balanced",
+      apiKey: "test-key",
+      baseUrl: "https://api.enmaas.devshift.net",
+      callModelFn: async (modelSpec, prompt) => {
+        const isJudge =
+          prompt.includes("Verdict A") && prompt.includes("conflict_clarity");
+        if (!isJudge) {
+          phaseCalls.synthesis.push(modelSpec.name);
+          return {
+            ok: true,
+            text: `## Where the Council Agrees\nMarker-Candidate-${modelSpec.name}`,
+            latencyMs: 10,
+          };
+        }
+        phaseCalls.judging.push(modelSpec.name);
+        const verdictBlocks = [
+          ...prompt.matchAll(
+            /###\s*Verdict\s+([A-Z])\b[\s\S]*?Marker-Candidate-([a-z0-9.-]+)/gi
+          ),
+        ];
+        const scores = {};
+        let bestLetter = null;
+        for (const [, letter, candName] of verdictBlocks) {
+          const val = candName === "muse-spark-open" ? 9 : 7;
+          scores[letter] = {
+            synthesis: val,
+            conflict_clarity: val,
+            actionability: val,
+          };
+          if (candName === "muse-spark-open") {
+            bestLetter = letter;
+          }
+        }
+        return {
+          ok: true,
+          text: `\`\`\`json\n${JSON.stringify({
+            scores,
+            best: bestLetter ?? verdictBlocks[0][1],
+          })}\n\`\`\``,
+          latencyMs: 12,
+        };
+      },
+    });
+
+    assert.deepEqual(phaseCalls.synthesis.sort(), [
+      "glm-5.3",
+      "inkling-2-small",
+      "muse-spark-open",
+    ]);
+    assert.deepEqual(phaseCalls.judging.sort(), [
+      "claude-sonnet-5.5",
+      "gemini-4-neon",
+      "gpt-6-luna",
+      "inkling-2-small",
+    ]);
+    const juryEntry = juryRes.entries[0];
+    assert.equal(juryEntry.preset, "hosted");
+    assert.equal(juryEntry.jury_preset, "balanced");
+    assert.equal(juryRes.winner, "muse-spark-open");
+    // inkling-2-small judged its own candidate verdict -> excluded; 3 non-self judges remain
+    const inklingCand = juryEntry.candidates["inkling-2-small"];
+    assert.equal(inklingCand.scores.by_judge["inkling-2-small"], undefined);
+    assert.equal(inklingCand.scores.synthesis.length, 3);
+    // muse-spark-open is not in the balanced jury -> all 4 judges scored its verdict
+    assert.equal(
+      juryEntry.candidates["muse-spark-open"].scores.synthesis.length,
+      4
+    );
+
+    // 5. A run whose recorded preset no longer exists fails with a --candidates hint
+    saveCouncilRun(
+      dataRoot,
+      {
+        schema_version: 1,
+        run_id: "council-3006-legacy",
+        timestamp: "2026-12-15T09:30:00.000Z",
+        preset: "legacy-gone",
+        chairman: "inkling-2-small",
+        chairman_fallback: false,
+        query: "Legacy run question",
+        review_mode: "peer",
+        anon_map: {
+          "inkling-2-small": "A",
+          "muse-spark-open": "B",
+          "glm-5.3": "C",
+        },
+        models: [],
+        peer_scores: {},
+        strongest_picks: {},
+        chairman_source_models: [],
+      },
+      {
+        opinions: {
+          "inkling-2-small": "Legacy opinion 1",
+          "muse-spark-open": "Legacy opinion 2",
+          "glm-5.3": "Legacy opinion 3",
+        },
+        reviews: {},
+        verdict: "Legacy verdict",
+      }
+    );
+    await assert.rejects(
+      () =>
+        benchmarkChairman({
+          dataRoot,
+          config,
+          runId: "council-3006-legacy",
+          apiKey: "test-key",
+          baseUrl: "https://api.enmaas.devshift.net",
+          callModelFn: makeValidBenchMock(),
+        }),
+      /legacy-gone[\s\S]*--candidates|--candidates[\s\S]*legacy-gone/
+    );
+
+    // 6. Runs with unusable artifacts are skipped with a WARN, not fatal:
+    //    a mixed selection still benchmarks the healthy run; an all-skipped
+    //    selection fails loudly.
+    saveCouncilRun(
+      dataRoot,
+      {
+        schema_version: 1,
+        run_id: "council-3007-good",
+        timestamp: "2026-12-15T09:40:00.000Z",
+        preset: "hosted",
+        chairman: "inkling-2-small",
+        chairman_fallback: false,
+        query: "Good run question",
+        review_mode: "peer",
+        anon_map: {
+          "inkling-2-small": "A",
+          "muse-spark-open": "B",
+          "glm-5.3": "C",
+        },
+        models: [],
+        peer_scores: {},
+        strongest_picks: {},
+        chairman_source_models: [],
+      },
+      {
+        opinions: {
+          "inkling-2-small": "Good opinion 1",
+          "muse-spark-open": "Good opinion 2",
+          "glm-5.3": "Good opinion 3",
+        },
+        reviews: {},
+        verdict: "Good verdict",
+      }
+    );
+    saveCouncilRun(
+      dataRoot,
+      {
+        schema_version: 1,
+        run_id: "council-3008-broken",
+        timestamp: "2026-12-15T09:50:00.000Z",
+        preset: "hosted",
+        chairman: "inkling-2-small",
+        chairman_fallback: false,
+        query: "Broken run question",
+        review_mode: "peer",
+        anon_map: {
+          "inkling-2-small": "A",
+          "muse-spark-open": "B",
+          "glm-5.3": "C",
+        },
+        models: [],
+        peer_scores: {},
+        strongest_picks: {},
+        chairman_source_models: [],
+      },
+      {
+        opinions: {
+          "inkling-2-small": "Only one saved opinion",
+        },
+        reviews: {},
+        verdict: "Broken verdict",
+      }
+    );
+
+    const skipProgress = [];
+    const mixedSkipRes = await benchmarkChairman({
+      dataRoot,
+      config,
+      last: 2,
+      apiKey: "test-key",
+      baseUrl: "https://api.enmaas.devshift.net",
+      onProgress: (msg) => skipProgress.push(msg),
+      callModelFn: makeValidBenchMock(),
+    });
+    assert.deepEqual(
+      mixedSkipRes.entries.map((e) => e.run_id),
+      ["council-3007-good"]
+    );
+    assert.ok(
+      skipProgress.some((m) => /council-3008-broken/.test(m)),
+      "Skip must be narrated via progress"
+    );
+
+    await assert.rejects(
+      () =>
+        benchmarkChairman({
+          dataRoot,
+          config,
+          runId: "council-3008-broken",
+          apiKey: "test-key",
+          baseUrl: "https://api.enmaas.devshift.net",
+          callModelFn: makeValidBenchMock(),
+        }),
+      /No benchmarkable runs/i
     );
   } finally {
     rmSync(dataRoot, { recursive: true, force: true });

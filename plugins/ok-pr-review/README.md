@@ -1,6 +1,6 @@
 # ok-pr-review
 
-A zero-dependency multi-harness PR review plugin (`v2.3.1`) for **Claude Code**, **Codex CLI**, and **OpenCode v2**. Runs a deterministic Node.js ESM pipeline over the **EnMaaS HTTP API** with 5 criticality-tiered presets (`default`/`--mix`, `--hosted`, `--anthropic`, `--openai`, `--google`), pinned 3-way read-only git worktree inspection (`pr`, `base`, `main`), voice-styled comment drafting, two-pass adversarial fact-checking, and human-gated GitHub review posting.
+A zero-dependency multi-harness PR review plugin (`v2.4.0`) for **Claude Code**, **Codex CLI**, and **OpenCode v2**. Runs a deterministic Node.js ESM pipeline over the **EnMaaS HTTP API** with 5 criticality-tiered presets (`--mix`, `--hosted`, `--anthropic`, `--openai`, `--google`), pinned 3-way read-only git worktree inspection (`pr`, `base`, `main`), voice-styled comment drafting, two-pass adversarial fact-checking, and human-gated GitHub review posting.
 
 ## How It Works
 
@@ -113,12 +113,12 @@ Or point `opencode.jsonc` at a local checkout for development:
 
 ## Built-In Presets
 
-Default preset when unspecified: **`default`** (alias: **`--mix`**).
+Default preset when unspecified: **`hosted`**.
 
-- **Cross-family presets (`default`/`--mix`, `--hosted`)** run a **3-model parallel ensemble + `reconcile`** on `review`.
+- **Cross-family presets (`--mix`, `--hosted`)** run a **3-model parallel ensemble + `reconcile`** on `review`.
 - **Single-vendor presets (`--anthropic`, `--openai`, `--google`)** run **1 flagship reviewer** on `review` and cascade mid-tier and fast models from the same vendor onto synthesis and mechanical stages.
 
-| Stage / Role | `default` (`--mix`) | `--hosted` (RITS) | `--anthropic` | `--openai` | `--google` |
+| Stage / Role | `--mix` | `--hosted` (RITS) | `--anthropic` | `--openai` | `--google` |
 |---|---|---|---|---|---|
 | **`reviewers`** | `claude-opus-5.5` + `gpt-6.2-astra` + `gemini-4-carbon` | `inkling-2-small` + `muse-spark-open` + `glm-5.3` | `claude-opus-5.5` | `gpt-6.2-astra` | `gemini-4-carbon` |
 | **`deepReview`** | `claude-opus-5.5` | `glm-5.3` | `claude-opus-5.5` | `gpt-6.2-astra` | `gemini-4-carbon` |
@@ -147,7 +147,7 @@ Default preset when unspecified: **`default`** (alias: **`--mix`**).
   @ok-pr-review --google #123
   ```
 - **Natural language:**
-  - *"Review PR owner/repo#123"* -> `run` with `default` (`--mix`) preset
+  - *"Review PR owner/repo#123"* -> `run` with the `hosted` preset
   - *"Review this PR with hosted models"* -> `run --hosted`
   - *"Run a deep review with Anthropic on #123"* -> `deep-review --anthropic`
   - *"Summarize PR #123"* -> `summary`
@@ -196,21 +196,21 @@ On first run the plugin writes a commented template to `~/.ok-plugins/ok-pr-revi
 
 ```jsonc
 // ok-pr-review configuration.
-// The only setting is the default preset: default (alias --mix) | hosted | anthropic | openai | google.
+// The only setting is the default preset: mix | hosted | anthropic | openai | google.
 // Defaults live in the plugin code. Other keys are ignored with a warning.
 // Regenerate with: node scripts/pr-review.mjs config reset
 {
-  // "defaultPreset": "default",
-  "$generatedBy": "ok-pr-review@2.3.1"
+  // "defaultPreset": "mix",
+  "$generatedBy": "ok-pr-review@2.4.0"
 }
 ```
 
-To change the default preset, uncomment the single `"defaultPreset"` line and set it to `default` (alias `--mix`), `hosted`, `anthropic`, `openai`, or `google`:
+To change the default preset, uncomment the single `"defaultPreset"` line and set it to `mix`, `hosted`, `anthropic`, `openai`, or `google`:
 
 ```jsonc
 {
   "defaultPreset": "hosted",
-  "$generatedBy": "ok-pr-review@2.3.1"
+  "$generatedBy": "ok-pr-review@2.4.0"
 }
 ```
 
@@ -277,8 +277,8 @@ All review artifacts and cached worktrees are stored under `${OK_PR_REVIEW_HOME:
 
 ```text
 plugins/ok-pr-review/
-├── .claude-plugin/plugin.json         # Claude Code manifest (v2.3.1)
-├── .codex-plugin/plugin.json          # Codex CLI manifest (v2.3.1)
+├── .claude-plugin/plugin.json         # Claude Code manifest (v2.4.0)
+├── .codex-plugin/plugin.json          # Codex CLI manifest (v2.4.0)
 ├── package.json                       # OpenCode v2 ESM package manifest (zero dependencies)
 ├── index.js                           # OpenCode v2 skill registration via ctx.skill.transform
 ├── skills/

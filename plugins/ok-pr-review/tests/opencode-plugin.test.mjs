@@ -222,7 +222,6 @@ test("plugin.setup registers ok-pr-review with required presets, subcommands, ti
 
   for (const requiredToken of [
     "../../scripts/pr-review.mjs",
-    "default",
     "--mix",
     "--hosted",
     "--anthropic",
@@ -327,7 +326,7 @@ test("setup() bootstraps a stamped config template under OK_PR_REVIEW_HOME and n
   }
 });
 
-test("legacy cleanup, forbidden references, and v2.3.1 manifest parity across harnesses", () => {
+test("legacy cleanup, forbidden references, and v2.4.0 manifest parity across harnesses", () => {
   // Retired files/directories must not exist
   for (const retiredRel of [
     "PR_REVIEW_WORKFLOW.md",
@@ -362,21 +361,21 @@ test("legacy cleanup, forbidden references, and v2.3.1 manifest parity across ha
   const rootReadme = readFileSync(join(REPO_ROOT, "README.md"), "utf8");
 
   assert.equal(pkg.name, "ok-pr-review");
-  assert.equal(pkg.version, "2.3.1");
+  assert.equal(pkg.version, "2.4.0");
   assert.equal(pkg.type, "module");
   assert.equal(pkg.main, "index.js");
   assert.equal(pkg.dependencies, undefined);
   assert.equal(pkg.devDependencies, undefined);
 
   assert.equal(claudeManifest.name, "ok-pr-review");
-  assert.equal(claudeManifest.version, "2.3.1");
+  assert.equal(claudeManifest.version, "2.4.0");
   assert.ok(
     typeof claudeManifest.description === "string" &&
       claudeManifest.description.length > 20
   );
 
   assert.equal(codexManifest.name, "ok-pr-review");
-  assert.equal(codexManifest.version, "2.3.1");
+  assert.equal(codexManifest.version, "2.4.0");
   assert.equal(codexManifest.skills, "./skills/");
   assert.deepEqual(codexManifest.hooks, {});
 

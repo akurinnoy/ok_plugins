@@ -8,7 +8,7 @@ import {
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-export const PLUGIN_VERSION = "2.3.1";
+export const PLUGIN_VERSION = "2.4.0";
 
 export const DEFAULT_BASE_URL = "https://api.enmaas.devshift.net";
 export const DEFAULT_TIMEOUT_MS = 600_000;
@@ -355,7 +355,7 @@ export function loadConfig(opts = {}) {
   const defaultPreset =
     userConfig.defaultPreset !== undefined
       ? userConfig.defaultPreset
-      : "balanced";
+      : "hosted";
   if (typeof defaultPreset !== "string" || defaultPreset.trim().length === 0) {
     throw new Error(`"defaultPreset" must be a non-empty string`);
   }
@@ -403,7 +403,7 @@ export function resolvePreset(config, presetName) {
   const target =
     presetName !== undefined && presetName !== null && presetName !== ""
       ? presetName
-      : config.defaultPreset ?? "balanced";
+      : config.defaultPreset ?? "hosted";
   const preset = config.presets[target];
   if (!preset) {
     throw new Error(

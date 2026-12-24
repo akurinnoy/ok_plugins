@@ -228,7 +228,7 @@ describe("prompts & structured parsers", () => {
     try {
       const res = await runSummaryStage({
         pr: summaryFx.pr,
-        preset: BUILTIN_PRESETS.default,
+        preset: BUILTIN_PRESETS.mix,
         dataRoot: summaryFx.root,
         repoDir: summaryFx.repoDir,
         rawDir: summaryFx.rawDir,
@@ -262,7 +262,7 @@ describe("ensemble review, degradation & stage prerequisites", () => {
       writeFileSync(join(fx.repoDir, "42-summary.md"), "## Summary\n", "utf8");
       const res = await runReviewStage({
         pr: fx.pr,
-        preset: BUILTIN_PRESETS.default,
+        preset: BUILTIN_PRESETS.mix,
         dataRoot: fx.root,
         repoDir: fx.repoDir,
         rawDir: fx.rawDir,
@@ -311,7 +311,7 @@ describe("ensemble review, degradation & stage prerequisites", () => {
     try {
       const res = await runReviewStage({
         pr: fx.pr,
-        preset: BUILTIN_PRESETS.default,
+        preset: BUILTIN_PRESETS.mix,
         dataRoot: fx.root,
         repoDir: fx.repoDir,
         rawDir: fx.rawDir,
@@ -378,7 +378,7 @@ describe("ensemble review, degradation & stage prerequisites", () => {
         () =>
           runDeepReviewStage({
             pr: fx.pr,
-            preset: BUILTIN_PRESETS.default,
+            preset: BUILTIN_PRESETS.mix,
             dataRoot: fx.root,
             repoDir: fx.repoDir,
             rawDir: fx.rawDir,
@@ -394,7 +394,7 @@ describe("ensemble review, degradation & stage prerequisites", () => {
         () =>
           runImpactStage({
             pr: fx.pr,
-            preset: BUILTIN_PRESETS.default,
+            preset: BUILTIN_PRESETS.mix,
             dataRoot: fx.root,
             repoDir: fx.repoDir,
             rawDir: fx.rawDir,
@@ -415,7 +415,7 @@ describe("ensemble review, degradation & stage prerequisites", () => {
       let llmCalls = 0;
       const impactRes = await runImpactStage({
         pr: fx.pr,
-        preset: BUILTIN_PRESETS.default,
+        preset: BUILTIN_PRESETS.mix,
         dataRoot: fx.root,
         repoDir: fx.repoDir,
         rawDir: fx.rawDir,
@@ -495,7 +495,7 @@ describe("two-pass adversarial fact-check stage", () => {
       const precheckPath = join(fx.repoDir, "42-comment-precheck.md");
       writeFileSync(commentPath, ORIGINAL_DRAFT, "utf8");
 
-      const preset = BUILTIN_PRESETS.default;
+      const preset = BUILTIN_PRESETS.mix;
       const res = await runFactCheckStage({
         pr: fx.pr,
         preset,
@@ -637,7 +637,7 @@ describe("two-pass adversarial fact-check stage", () => {
 
         await runFactCheckStage({
           pr: fx.pr,
-          preset: BUILTIN_PRESETS.default,
+          preset: BUILTIN_PRESETS.mix,
           dataRoot: fx.root,
           repoDir: fx.repoDir,
           rawDir: fx.rawDir,
@@ -678,7 +678,7 @@ describe("two-pass adversarial fact-check stage", () => {
     try {
       const skippedFlag = await runFactCheckStage({
         pr: fx.pr,
-        preset: BUILTIN_PRESETS.default,
+        preset: BUILTIN_PRESETS.mix,
         dataRoot: fx.root,
         repoDir: fx.repoDir,
         rawDir: fx.rawDir,
@@ -689,7 +689,7 @@ describe("two-pass adversarial fact-check stage", () => {
 
       const skippedCheckouts = await runFactCheckStage({
         pr: fx.pr,
-        preset: BUILTIN_PRESETS.default,
+        preset: BUILTIN_PRESETS.mix,
         dataRoot: fx.root,
         repoDir: fx.repoDir,
         rawDir: fx.rawDir,
@@ -710,7 +710,7 @@ describe("two-pass adversarial fact-check stage", () => {
 
       await runFactCheckStage({
         pr: fx.pr,
-        preset: BUILTIN_PRESETS.default,
+        preset: BUILTIN_PRESETS.mix,
         dataRoot: fx.root,
         repoDir: fx.repoDir,
         rawDir: fx.rawDir,
@@ -843,7 +843,7 @@ describe("runFullPipeline & runLearnRepoStage", () => {
 
       const written = await runLearnRepoStage({
         repo: { owner: "owner", repo: "repo" },
-        preset: BUILTIN_PRESETS.default,
+        preset: BUILTIN_PRESETS.mix,
         dataRoot: fx.root,
         repoDir: fx.repoDir,
         repoContext: { readmeText: "# Repo\nGo operator." },
@@ -854,7 +854,7 @@ describe("runFullPipeline & runLearnRepoStage", () => {
 
       const kept = await runLearnRepoStage({
         repo: { owner: "owner", repo: "repo" },
-        preset: BUILTIN_PRESETS.default,
+        preset: BUILTIN_PRESETS.mix,
         dataRoot: fx.root,
         repoDir: fx.repoDir,
         flags: { mode: "keep" },
@@ -866,7 +866,7 @@ describe("runFullPipeline & runLearnRepoStage", () => {
 
       const merged = await runLearnRepoStage({
         repo: { owner: "owner", repo: "repo" },
-        preset: BUILTIN_PRESETS.default,
+        preset: BUILTIN_PRESETS.mix,
         dataRoot: fx.root,
         repoDir: fx.repoDir,
         repoContext: { readmeText: "# Updated Repo" },
@@ -911,7 +911,7 @@ describe("Fix Round 1 regressions", () => {
 
       const deepRes = await runDeepReviewStage({
         pr: fx.pr,
-        preset: BUILTIN_PRESETS.default,
+        preset: BUILTIN_PRESETS.mix,
         dataRoot: fx.root,
         repoDir: fx.repoDir,
         rawDir: fx.rawDir,
@@ -922,7 +922,7 @@ describe("Fix Round 1 regressions", () => {
 
       const impactRes = await runImpactStage({
         pr: fx.pr,
-        preset: BUILTIN_PRESETS.default,
+        preset: BUILTIN_PRESETS.mix,
         dataRoot: fx.root,
         repoDir: fx.repoDir,
         rawDir: fx.rawDir,
@@ -933,7 +933,7 @@ describe("Fix Round 1 regressions", () => {
 
       const profileRes = await runLearnRepoStage({
         repo: { owner: "owner", repo: "repo" },
-        preset: BUILTIN_PRESETS.default,
+        preset: BUILTIN_PRESETS.mix,
         dataRoot: fx.root,
         repoDir: fx.repoDir,
         repoContext: { readmeText: "# Repo" },
@@ -951,7 +951,7 @@ describe("Fix Round 1 regressions", () => {
     try {
       const res = await runReviewStage({
         pr: fx.pr,
-        preset: BUILTIN_PRESETS.default,
+        preset: BUILTIN_PRESETS.mix,
         dataRoot: fx.root,
         repoDir: fx.repoDir,
         rawDir: fx.rawDir,
@@ -1006,7 +1006,7 @@ describe("Fix Round 1 regressions", () => {
 
       const res = await runFactCheckStage({
         pr: fx.pr,
-        preset: BUILTIN_PRESETS.default,
+        preset: BUILTIN_PRESETS.mix,
         dataRoot: fx.root,
         repoDir: fx.repoDir,
         rawDir: fx.rawDir,
@@ -1075,7 +1075,7 @@ describe("Fix Round 1 regressions", () => {
 
       const res = await runFactCheckStage({
         pr: fx.pr,
-        preset: BUILTIN_PRESETS.default,
+        preset: BUILTIN_PRESETS.mix,
         dataRoot: fx.root,
         repoDir: fx.repoDir,
         rawDir: fx.rawDir,
@@ -1413,7 +1413,7 @@ describe("progress narration events", () => {
   it("emits one started and one done-in-Xs event per ensemble reviewer", async () => {
     const fx = makeFixture();
     const { lines, logFn } = captureLogFn();
-    const preset = BUILTIN_PRESETS.default;
+    const preset = BUILTIN_PRESETS.mix;
     try {
       writeFileSync(join(fx.repoDir, "42-summary.md"), "## Summary\n", "utf8");
 
@@ -1466,7 +1466,7 @@ describe("progress narration events", () => {
   it("emits failed-in-Xs review events with the failure reason for throwing and erroring reviewers", async () => {
     const fx = makeFixture();
     const { lines, logFn } = captureLogFn();
-    const preset = BUILTIN_PRESETS.default;
+    const preset = BUILTIN_PRESETS.mix;
     const [throwing, erroring, surviving] = preset.reviewers;
     try {
       const res = await runReviewStage(
@@ -1526,7 +1526,7 @@ describe("progress narration events", () => {
   it("logs a terminal review failure event when every reviewer fails", async () => {
     const fx = makeFixture();
     const { lines, logFn } = captureLogFn();
-    const preset = BUILTIN_PRESETS.default;
+    const preset = BUILTIN_PRESETS.mix;
     try {
       await assert.rejects(
         () =>
@@ -1557,7 +1557,7 @@ describe("progress narration events", () => {
   it("logs a terminal reconcile failure event when synthesis fails", async () => {
     const fx = makeFixture();
     const { lines, logFn } = captureLogFn();
-    const preset = BUILTIN_PRESETS.default;
+    const preset = BUILTIN_PRESETS.mix;
     try {
       const res = await runReviewStage(
         baseCtx(fx, {
@@ -1718,7 +1718,7 @@ describe("progress narration events", () => {
   it("emits started and done events for every run-mode stage of runFullPipeline", async () => {
     const fx = makeFixture();
     const { lines, logFn } = captureLogFn();
-    const preset = BUILTIN_PRESETS.default;
+    const preset = BUILTIN_PRESETS.mix;
     try {
       await runFullPipeline(
         baseCtx(fx, {

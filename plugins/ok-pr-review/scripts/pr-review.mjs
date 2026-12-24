@@ -477,7 +477,7 @@ function formatPresetsMarkdown(config) {
   const lines = [
     "# ok-pr-review Presets",
     "",
-    `- **Default Preset:** \`${config.defaultPreset}\` _(alias: \`--mix\`)_`,
+    `- **Default Preset:** \`${config.defaultPreset}\``,
     `- **Data Root:** \`${config.dataRoot}\``,
     `- **Gateway:** \`${config.baseUrl}\``,
     `- **Default Timeout:** \`${config.timeoutMs}ms\``,

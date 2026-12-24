@@ -11,7 +11,7 @@ import {
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-export const PLUGIN_VERSION = "2.3.1";
+export const PLUGIN_VERSION = "2.4.0";
 
 export const DEFAULT_BASE_URL = "https://api.enmaas.devshift.net";
 export const DEFAULT_TIMEOUT_MS = 600_000;
@@ -139,8 +139,8 @@ function catalogModel(shortName) {
 }
 
 export const BUILTIN_PRESETS = deepFreeze({
-  default: {
-    name: "default",
+  mix: {
+    name: "mix",
     reviewers: [
       catalogModel("claude-opus-5.5"),
       catalogModel("gpt-6.2-astra"),
@@ -213,11 +213,11 @@ function clonePreset(preset) {
 }
 
 export const CONFIG_TEMPLATE = `// ok-pr-review configuration.
-// The only setting is the default preset: default (alias --mix) | hosted | anthropic | openai | google.
+// The only setting is the default preset: mix | hosted | anthropic | openai | google.
 // Defaults live in the plugin code. Other keys are ignored with a warning.
 // Regenerate with: node scripts/pr-review.mjs config reset
 {
-  // "defaultPreset": "default",
+  // "defaultPreset": "mix",
   "$generatedBy": "ok-pr-review@${PLUGIN_VERSION}"
 }
 `;
@@ -464,19 +464,21 @@ export function loadConfig(opts = {}) {
   const rawDefaultPreset =
     userConfig.defaultPreset !== undefined
       ? userConfig.defaultPreset
-      : "default";
+      : "hosted";
   if (
     typeof rawDefaultPreset !== "string" ||
     rawDefaultPreset.trim().length === 0
   ) {
     throw new Error(`"defaultPreset" must be a non-empty string`);
   }
-  const trimmedDefault = rawDefaultPreset.trim();
-  const normalizedDefaultPreset =
-    trimmedDefault === "mix" && !presets.mix ? "default" : trimmedDefault;
+  const normalizedDefaultPreset = rawDefaultPreset.trim();
   if (!presets[normalizedDefaultPreset]) {
+    const renameHint =
+      normalizedDefaultPreset === "default"
+        ? ' The "default" preset was renamed to "mix" in 2.4.0.'
+        : "";
     throw new Error(
-      `Unknown defaultPreset "${trimmedDefault}". Available presets: ${Object.keys(presets).join(", ")}`
+      `Unknown defaultPreset "${normalizedDefaultPreset}".${renameHint} Available presets: ${Object.keys(presets).join(", ")}`
     );
   }
   if (userConfig.defaultPreset !== undefined) {
@@ -528,12 +530,15 @@ export function resolvePreset(config, presetName) {
   const raw =
     typeof presetName === "string" && presetName.trim().length > 0
       ? presetName.trim()
-      : config.defaultPreset ?? "default";
-  const target = raw === "mix" && !config.presets.mix ? "default" : raw;
-  const preset = config.presets[target];
+      : config.defaultPreset ?? "hosted";
+  const preset = config.presets[raw];
   if (!preset) {
+    const renameHint =
+      raw === "default"
+        ? ' The "default" preset was renamed to "mix" in 2.4.0.'
+        : "";
     throw new Error(
-      `Unknown preset "${raw}". Available presets: ${Object.keys(config.presets).join(", ")}`
+      `Unknown preset "${raw}".${renameHint} Available presets: ${Object.keys(config.presets).join(", ")}`
     );
   }
   return clonePreset(preset);
