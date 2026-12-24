@@ -464,3 +464,65 @@ test("fetchPrInputs strips comments from prJson and caps payloads", async () => 
     { number: 100, text: ISSUE_BODY },
   ]);
 });
+
+test("fetchPrInputs caps the PR body after parsing linked issues", async () => {
+  const longBody = `Huge body.\n\nFixes #100\n\n${"bloat ".repeat(10_000)}`;
+  const execFn = makeExecFn({
+    prJson: { ...PR_JSON, body: longBody },
+    comments: [],
+  });
+  const inputs = await fetchPrInputs({
+    ref: { owner: "devfile", repo: "devworkspace-operator", number: 123 },
+    withComments: false,
+    execFn,
+  });
+  assert.ok(inputs.prJson.body.length <= 31_000, "body must be capped");
+  assert.match(inputs.prJson.body, /\[truncated at 30000 chars\]/);
+  assert.ok(
+    inputs.warnings.some((w) => w.includes("PR body truncated")),
+    "expected a body-truncation warning"
+  );
+  assert.deepEqual(
+    inputs.issues.map((i) => i.number),
+    [100],
+    "linked issues must be parsed from the raw body before the cap"
+  );
+});
+
+test("fetchPrInputs caps the linked-issue count and warns about the rest", async () => {
+  const references = [100, 101, 102, 103, 104, 105, 106]
+    .map((n) => `Fixes #${n}`)
+    .join("\n");
+  const seenIssues = [];
+  const execFn = async (cmd, args) => {
+    const joined = args.join(" ");
+    if (joined.includes("pr view")) {
+      return {
+        stdout: JSON.stringify({ ...PR_JSON, body: references }),
+      };
+    }
+    if (joined.includes("pr diff")) {
+      return { stdout: DIFF };
+    }
+    if (joined.includes("issue view")) {
+      seenIssues.push(Number(args[2]));
+      return { stdout: `issue body ${args[2]}` };
+    }
+    throw new Error(`unexpected exec: ${cmd} ${joined}`);
+  };
+  const inputs = await fetchPrInputs({
+    ref: { owner: "devfile", repo: "devworkspace-operator", number: 123 },
+    withComments: false,
+    execFn,
+  });
+  assert.deepEqual(seenIssues, [100, 101, 102, 103, 104]);
+  assert.equal(inputs.issues.length, 5);
+  assert.ok(
+    inputs.warnings.some((w) => /linked issues.*capped at 5/i.test(w)),
+    "expected a linked-issue count warning"
+  );
+  assert.match(
+    inputs.warnings.find((w) => /capped at 5/i.test(w)),
+    /#105|#106/
+  );
+});

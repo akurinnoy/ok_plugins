@@ -7,6 +7,7 @@ import {
   MAX_COMMENTS_CHARS,
   MAX_DIFF_CHARS,
   MAX_ISSUE_CHARS,
+  MAX_PR_BODY_CHARS,
   aggregateVerdict,
   buildReadinessFormatRetryPrompt,
   buildReadinessPrompt,
@@ -19,6 +20,7 @@ import {
 
 const EXEC_TIMEOUT_MS = 60_000;
 const MAX_STDERR_CHARS = 64 * 1024;
+const MAX_LINKED_ISSUES = 5;
 
 class StageExit extends Error {
   constructor(exitCode, message) {
@@ -367,6 +369,11 @@ export async function fetchPrInputs({ ref, withComments, execFn }) {
     );
   }
 
+  // Parse closing references from the raw body BEFORE capping it, so a cap
+  // can never cut off a linked issue.
+  const linkedIssueNumbers = parseLinkedIssues(prJson.body);
+  prJson.body = capText(prJson.body, MAX_PR_BODY_CHARS, "PR body", warnings);
+
   let comments = "";
   if (withComments) {
     comments = capText(
@@ -394,7 +401,16 @@ export async function fetchPrInputs({ ref, withComments, execFn }) {
   }
 
   const issues = [];
-  for (const issueNumber of parseLinkedIssues(prJson.body)) {
+  const fetchedIssues = linkedIssueNumbers.slice(0, MAX_LINKED_ISSUES);
+  const skippedIssues = linkedIssueNumbers.slice(MAX_LINKED_ISSUES);
+  if (skippedIssues.length > 0) {
+    warnings.push(
+      `linked issues capped at ${MAX_LINKED_ISSUES}: skipped ${skippedIssues
+        .map((n) => `#${n}`)
+        .join(", ")} (their text was not fetched)`
+    );
+  }
+  for (const issueNumber of fetchedIssues) {
     try {
       const out = await run("gh", [
         "issue",

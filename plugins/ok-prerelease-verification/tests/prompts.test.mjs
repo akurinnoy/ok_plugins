@@ -292,6 +292,43 @@ test("buildVerifyPrompt embeds the DWO methodology and tool contract", () => {
   assert.doesNotMatch(degraded, /\.V\(1\)/);
 });
 
+test("buildVerifyPrompt carries the canonical 8-step checklist skeleton", () => {
+  const prompt = buildVerifyPrompt({
+    prJson: PR_JSON,
+    issueTexts: [],
+    diff: "+diff text",
+    tools: [],
+    repoAvailable: true,
+  });
+  const skeletonTokens = [
+    "Confirm the pre-release DWO is running",
+    "Create the test namespace",
+    "Internal registry setup",
+    "Apply the test workload",
+    "Trigger the relevant behavior",
+    "Verify the fix",
+    "Verify no regression",
+    "Clean up",
+    "oc delete project issue-",
+  ];
+  for (const token of skeletonTokens) {
+    assert.ok(prompt.includes(token), `verify prompt must include "${token}"`);
+  }
+});
+
+test("validateChecklist rejects placeholders in any fenced code block", () => {
+  const withUntagged = CHECKLIST.replace(
+    "```bash\noc new-project issue-123\n```",
+    "```\noc apply -f <path-to-yaml>\n```"
+  );
+  assert.match(validateChecklist(withUntagged).reason, /unresolved placeholder/);
+  const withSh = CHECKLIST.replace(
+    "```bash\noc new-project issue-123\n```",
+    "```sh\noc apply -f <another-placeholder>\n```"
+  );
+  assert.match(validateChecklist(withSh).reason, /unresolved placeholder/);
+});
+
 test("buildReadinessPrompt embeds the six-criterion rubric and JSON contract", () => {
   const prompt = buildReadinessPrompt({
     prJson: PR_JSON,

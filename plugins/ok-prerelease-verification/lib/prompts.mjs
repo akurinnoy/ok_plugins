@@ -17,6 +17,7 @@ export const CRITERION_VERDICTS = Object.freeze(["pass", "warn", "fail"]);
 export const MAX_DIFF_CHARS = 60_000;
 export const MAX_COMMENTS_CHARS = 30_000;
 export const MAX_ISSUE_CHARS = 30_000;
+export const MAX_PR_BODY_CHARS = 30_000;
 
 function parseJsonObject(candidate) {
   try {
@@ -111,6 +112,16 @@ const VERIFY_RULES = [
   "- The user's shell is fish: use `oc apply -f <file>` instead of heredocs.",
   "- No unresolved `<placeholder>` tokens anywhere in bash code fences.",
   "- Keep the whole checklist readable in about two minutes.",
+  "",
+  "Checklist skeleton (adapt steps to the PR; keep the order, merge or drop a step only when the fix clearly does not need it):",
+  "1. Confirm the pre-release DWO is running (`oc get deploy -n openshift-operators devworkspace-controller-manager`).",
+  "2. Create the test namespace (`oc new-project issue-<the real PR number>`).",
+  "3. [Only if the fix involves image push or pull] Internal registry setup (expose the default route, log in with podman).",
+  "4. Apply the test workload (an existing sample, or a minimal DevWorkspace written to a temp file).",
+  "5. Trigger the relevant behavior (start/stop the workspace, wait for the phase).",
+  "6. Verify the fix (the concrete observation(s) proving the fixed behavior).",
+  "7. Verify no regression (a second DevWorkspace with a normal configuration).",
+  "8. Clean up (`oc delete project issue-<the real PR number>`).",
 ].join("\n");
 
 const READINESS_JSON_CONTRACT = [
@@ -291,7 +302,7 @@ export function validateChecklist(text) {
       reason: `'### Step N:' numbers must be sequential from 1 (got ${numbers.join(", ")})`,
     };
   }
-  const fences = [...raw.matchAll(/```bash\r?\n([\s\S]*?)```/g)].map(
+  const fences = [...raw.matchAll(/```[^\r\n]*\r?\n([\s\S]*?)```/g)].map(
     (m) => m[1]
   );
   for (const fence of fences) {
