@@ -324,6 +324,9 @@ function capText(text, max, label, warnings, keep = "head") {
 }
 
 function ghErrorDetail(err) {
+  if (err?.code === "ENOENT") {
+    return "gh is not installed or not on PATH. Install the GitHub CLI (https://cli.github.com/) and authenticate with `gh auth login`.";
+  }
   const detail = err?.stderr ? `: ${err.stderr}` : "";
   return `${errorMessage(err)}${detail}`;
 }

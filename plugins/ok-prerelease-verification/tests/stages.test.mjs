@@ -426,6 +426,25 @@ test("invalid --pr ref exits 2 with accepted forms listed", async () => {
   }
 });
 
+test("missing gh surfaces an actionable message", async () => {
+  const dir = makeDir();
+  try {
+    const { opts } = baseOpts(dir, {
+      execFn: async () => {
+        throw Object.assign(new Error("spawn gh ENOENT"), { code: "ENOENT" });
+      },
+      queryFn: async () => ({ text: VALID_CHECKLIST }),
+    });
+    const result = await runVerifyStage(opts);
+    assert.equal(result.exitCode, 3);
+    assert.match(result.output, /gh pr view failed: gh is not installed or not on PATH/);
+    assert.match(result.output, /cli\.github\.com/);
+    assert.match(result.output, /gh auth login/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("gh core fetch failure exits 3 with stderr relayed", async () => {
   const dir = makeDir();
   try {
