@@ -391,3 +391,61 @@ test("resolvePreset selects the analyst role and reports available names for unk
     /Unknown preset "missing"\. Available presets: hosted, anthropic, openai, google/
   );
 });
+
+test("README version literals stay in sync with PLUGIN_VERSION and list the presets", () => {
+  const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+  assert.ok(
+    readme.includes(PLUGIN_VERSION),
+    "README must mention the plugin version"
+  );
+  for (const name of ["hosted", "anthropic", "openai", "google"]) {
+    assert.ok(readme.includes(name), `expected preset ${name} in README`);
+  }
+  const stamps = readme.match(/ok-prerelease-verification@\d+\.\d+\.\d+/g) ?? [];
+  assert.ok(
+    stamps.length > 0,
+    "expected ok-prerelease-verification@<version> stamps in README"
+  );
+  for (const stamp of stamps) {
+    assert.equal(stamp, `ok-prerelease-verification@${PLUGIN_VERSION}`);
+  }
+});
+
+test("SKILL.md files are portable orchestrators over the CLI", () => {
+  const commonTokens = [
+    "scripts/prerelease.mjs",
+    "--preset <name>",
+    "treat as `3`",
+    "`124`",
+    "ENMAAS_API_KEY",
+    "OK_PRERELEASE_VERIFICATION_HOME",
+    "timeout 900",
+  ];
+  const perSkill = {
+    "ok-prerelease-verification": [
+      "prerelease.mjs verify",
+      "anything on the cluster",
+    ],
+    "ok-pr-readiness": ["prerelease.mjs readiness", "NOT READY"],
+  };
+  for (const [skillId, extraTokens] of Object.entries(perSkill)) {
+    const raw = readFileSync(
+      new URL(`../skills/${skillId}/SKILL.md`, import.meta.url),
+      "utf8"
+    );
+    assert.doesNotMatch(
+      raw,
+      /^allowed-tools:/m,
+      `${skillId} must not pin allowed-tools`
+    );
+    assert.match(raw, new RegExp(`^name:\\s*${skillId}\\s*$`, "m"));
+    assert.match(
+      raw,
+      /^description:\s*"[^"\r\n]+"\s*$/m,
+      `${skillId} description must be a quoted single line`
+    );
+    for (const token of [...commonTokens, ...extraTokens]) {
+      assert.ok(raw.includes(token), `${skillId} must include "${token}"`);
+    }
+  }
+});
