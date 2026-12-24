@@ -44,3 +44,12 @@ jobs:
         with:
           node-version: 24
       - run: npm --prefix plugins/ok-issue-cycle test
+
+  ok-prerelease-verification:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm --prefix plugins/ok-prerelease-verification test

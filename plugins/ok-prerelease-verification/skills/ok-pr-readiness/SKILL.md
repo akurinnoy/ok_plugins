@@ -1,171 +1,77 @@
 ---
 name: ok-pr-readiness
-description: Use when assessing whether a GitHub PR has sufficient information to reproduce and verify its changes. Checks for linked issues, reproduction steps, expected behavior, test evidence, and deployment notes. Takes a GitHub PR URL as input and produces a readiness report with pass/fail verdicts per criterion.
-allowed-tools:
-  - Read
-  - Grep
-  - Glob
-  - Bash
-  - WebFetch
-  - mcp__plugin_github_github__pull_request_read
-  - mcp__plugin_github_github__issue_read
-  - mcp__plugin_github_github__get_file_contents
-  - mcp__plugin_github_github__list_commits
+description: "Assesses whether a GitHub PR has sufficient information to reproduce and verify its changes. Fetches PR metadata, linked issues, comments, and the diff via gh, dispatches the six-criterion assessment to an EnMaaS analyst model by preset (hosted default), and writes a readiness report with PASS/WARN/FAIL verdicts and an overall READY / NEEDS WORK / NOT READY verdict computed deterministically in code. Works with any repository."
+argument-hint: "<pr-url> [--repo <path>] [--preset <name>] [--out <file>]"
 ---
 
-# PR Readiness Assessment
+# `ok-pr-readiness` — PR Readiness Assessment
 
-You assess whether a GitHub PR contains enough information for someone to reproduce the problem and verify the fix. You produce a structured readiness report — you do NOT generate verification steps.
+Assesses PR readiness across **Claude Code**, **Codex CLI**, and **OpenCode v2**. Given a GitHub PR URL, the CLI fetches the PR metadata, linked issues, PR comments, and the diff through `gh`, gives the `analyst` model a read-only jail over a local clone (when `--repo` is provided), and produces a structured readiness report. The model classifies the PR kind (`normal` / `trivial` / `refactor` — trivial PRs relax the reproduction and test-evidence criteria, refactors reframe the expected-behavior criterion) and assigns a PASS/WARN/FAIL verdict per criterion; the overall verdict is computed deterministically in code:
 
-## Expected Input
+- any FAIL on Problem Statement, Reproduction Steps, Expected Behavior After Fix, or Test Evidence → **NOT READY**
+- two or more FAILs anywhere → **NOT READY**
+- exactly one FAIL on Scope of Changes or Deployment & Verification Notes → **NEEDS WORK**
+- zero FAILs and two or more WARNs → **NEEDS WORK**
+- zero FAILs and at most one WARN → **READY**
 
-A GitHub PR URL, e.g.:
-- `https://github.com/<owner>/<repo>/pull/123`
+**NOT READY is a valid answer, not a failure** — the stage exits `0` for every verdict.
+
+**This is a report only: nothing is posted to GitHub, and no verification steps are generated.**
+
+## Arguments
+
+- `<pr-url>` (required): GitHub PR URL (`https://github.com/<owner>/<repo>/pull/<number>`) or `<owner>/<repo>#<number>`
+- `--repo <path>` (optional): local clone for the read-only jail (`read_file` / `search_code` / `list_files`) so the assessment can verify claims against the code. Without it the report notes the degradation and the assessment works from PR data alone.
+- `--preset <name>` (optional): `hosted` | `anthropic` | `openai` | `google`. Selects the `analyst` model. When omitted, the default comes from `config.json` (`defaultPreset`) or the built-in default `hosted`.
+- `--out <file>` (CLI-required): output report path. The CLI writes only the file — create the parent directory first (`mkdir -p`).
+- `--timeout-ms <ms>` (optional): bounds the whole stage (default 600000; the format retry shares the deadline).
+- `--progress-file <path>` (optional): timestamped progress log, always mirrored to stderr.
 
 ## Process
 
-### 1. Fetch PR Data
+**Prerequisites:** `ENMAAS_API_KEY` exported; `gh` installed and authenticated.
 
-Extract owner, repo, PR number from the URL.
+**Locating the CLI:** `<plugin-root>` is two directories above this file (`<plugin-root>/skills/ok-pr-readiness/SKILL.md`). Every command below is `node <plugin-root>/scripts/prerelease.mjs <subcommand> ...` (quote the path if it contains spaces).
 
-```bash
-gh pr view <number> --repo <owner>/<repo> --json title,body,files,baseRefName,labels,comments --jq '{title, body, base: .baseRefName, files: [.files[].path], labels: [.labels[].name], commentCount: (.comments | length)}'
-```
-
-Look for linked issues (`Fixes #NNN`, `Closes #NNN`, `Resolves #NNN`) in the PR body.
-
-### 2. Fetch Linked Issue (if any)
+1. Pick a run directory and create it:
 
 ```bash
-gh issue view <number> --repo <owner>/<repo>
+mkdir -p <run-dir>
 ```
 
-### 3. Fetch the Diff
+2. Run the readiness stage (Claude Code / OpenCode: foreground; 15-minute cap):
 
 ```bash
-gh pr diff <number> --repo <owner>/<repo>
+timeout 900 node <plugin-root>/scripts/prerelease.mjs readiness \
+  --pr <pr-url> \
+  [--repo <clone-path>] \
+  --out <run-dir>/readiness.md \
+  [--preset <name>] \
+  --progress-file "<run-dir>/progress.log"
 ```
 
-### 4. Evaluate Readiness Criteria
+3. **Exit codes:** `0` success — the report is written, whatever the overall verdict (READY, NEEDS WORK, or NOT READY); `2` usage error (fix the invocation: invalid `--pr`, missing `--out`, missing output parent directory); `3` runtime failure (missing `ENMAAS_API_KEY`, `gh` failure, EnMaaS error, timeout, or the verdict JSON failed validation after one retry) — never treat `3` as success, and never treat a runtime failure as a NOT READY verdict. Any other exit status (e.g. `124` from `timeout`) is a runtime failure — treat as `3`.
 
-Assess each criterion below. For each one, assign a verdict:
-- **PASS** — information is present and sufficient
-- **WARN** — partially present or ambiguous
-- **FAIL** — missing entirely
+4. Relay the report: read `<run-dir>/readiness.md` and present it in full — the criteria table with per-criterion verdicts and notes, the overall verdict, and the "Missing Information" / "What's Good" sections. The header comment records the preset, model, and any degradation or fetch warnings.
 
-#### Criterion 1: Problem Statement
+5. Preset details: `timeout 30 node <plugin-root>/scripts/prerelease.mjs presets` renders the live roster (Role `analyst`: Name, Wire ID, Protocol, Effort) plus the effective default and config override state.
 
-Is it clear what problem the PR solves?
+### Codex CLI dispatch
 
-Look for:
-- PR description explains the bug or feature
-- Linked issue describes the broken/missing behavior
-- Clear "before" state (what was wrong)
+**Codex CLI (`shell` / `exec_command`):** Launch the stage detached in the background —
 
-FAIL if: neither the PR body nor the linked issue describes what was wrong.
-
-#### Criterion 2: Reproduction Steps
-
-Can someone reproduce the original problem?
-
-Look for:
-- Steps to trigger the bug (in PR body or linked issue)
-- Required environment, configuration, or prerequisites
-- Specific input data, config files, or resource definitions needed
-
-WARN if: reproduction is implied but not explicit (e.g., "when using feature X" without exact config).
-FAIL if: no reproduction path is described anywhere.
-
-#### Criterion 3: Expected Behavior After Fix
-
-Is the desired outcome clearly stated?
-
-Look for:
-- What should happen after applying the fix
-- Observable changes (new resource fields, log entries, absence of errors)
-- Acceptance criteria or definition of done
-
-FAIL if: there is no description of what "fixed" looks like.
-
-#### Criterion 4: Scope of Changes
-
-Can a reviewer understand what changed and why?
-
-Look for:
-- File count and change size relative to description detail
-- Non-obvious changes explained (e.g., why a seemingly unrelated file was touched)
-- Generated/vendored files separated from logic changes
-
-WARN if: large diff with minimal explanation.
-FAIL if: changes touch multiple subsystems with no rationale.
-
-#### Criterion 5: Test Evidence
-
-Is there evidence that the fix works?
-
-Look for:
-- New or updated unit/integration tests in the diff
-- Test results mentioned in PR comments or description
-- Manual testing notes with commands and outputs
-- Screenshots or logs showing fixed behavior
-
-WARN if: only unit tests added for a behavior change that warrants integration/manual testing.
-FAIL if: no tests and no manual testing evidence.
-
-#### Criterion 6: Deployment and Verification Notes
-
-Can someone verify this fix in a real environment?
-
-Look for:
-- Which components or services are affected
-- What to observe after deploying (specific commands, UI checks, or observable states)
-- Any special environment configuration or feature flags required
-- Migration steps or backwards-compatibility considerations
-
-WARN if: some deployment context is present but incomplete.
-FAIL if: a behavior change has zero verification guidance.
-
-## Output Format
-
-```
-## PR Readiness Assessment: PR #<NUM> — <PR Title>
-
-**Repository**: <owner>/<repo>
-**Linked Issue**: <issue number and title, or "None found">
-
----
-
-| # | Criterion | Verdict | Notes |
-|---|-----------|---------|-------|
-| 1 | Problem Statement | PASS/WARN/FAIL | <brief note> |
-| 2 | Reproduction Steps | PASS/WARN/FAIL | <brief note> |
-| 3 | Expected Behavior After Fix | PASS/WARN/FAIL | <brief note> |
-| 4 | Scope of Changes | PASS/WARN/FAIL | <brief note> |
-| 5 | Test Evidence | PASS/WARN/FAIL | <brief note> |
-| 6 | Deployment & Verification Notes | PASS/WARN/FAIL | <brief note> |
-
-**Overall**: READY / NEEDS WORK / NOT READY
-
----
-
-### Missing Information
-
-<bulleted list of specific information the PR author should add, phrased as actionable requests>
-
-### What's Good
-
-<bulleted list of things the PR already does well>
+```bash
+nohup bash -c 'timeout 900 node "<plugin-root>/scripts/prerelease.mjs" readiness --pr <pr-url> --out <run-dir>/readiness.md --progress-file "<run-dir>/progress.log"; echo $? >"<run-dir>/exit-code"' >"<run-dir>/stdout.log" 2>"<run-dir>/stderr.log" & echo $!
 ```
 
-## Verdict Logic
+— and remember the printed PID. Then run a foreground `tail -n +<offset> "<run-dir>/progress.log"` every ~60 s, starting `<offset>` at 1 on a fresh path (or resetting it to 1 when the path is reused), advancing it past the lines already relayed, and detect completion with `kill -0 <pid>`: when it fails, read `<run-dir>/exit-code` for the stage's exit status and apply the exit-code rules above (`<run-dir>/stdout.log` holds the report, `<run-dir>/stderr.log` its diagnostics).
 
-- **READY**: All criteria PASS, or at most one WARN with no FAILs
-- **NEEDS WORK**: One or more WARNs but no FAILs, or exactly one FAIL on a non-critical criterion (Criterion 4 or 6)
-- **NOT READY**: Two or more FAILs, or any FAIL on Criterion 1, 2, or 3
+## Configuration (`~/.ok-plugins/ok-prerelease-verification/config.json`)
 
-## Key Rules
+Data root resolves as `OK_PRERELEASE_VERIFICATION_HOME`, then `OK_PLUGINS_HOME/ok-prerelease-verification`, then `~/.ok-plugins/ok-prerelease-verification`. The only setting is `defaultPreset`. Regenerate the commented template with:
 
-- Be specific in the "Missing Information" section — don't say "add reproduction steps", say "describe the exact configuration and environment state needed to trigger the bug"
-- Credit what the PR does well — readiness assessment is constructive, not punitive
-- If the PR is a trivial fix (typo, dependency bump, generated code update), relax Criteria 2 and 5 — not every change needs reproduction steps or test evidence
-- For refactoring PRs with no behavior change, Criterion 3 becomes "confirm no behavior change" rather than "describe new behavior"
+```bash
+node <plugin-root>/scripts/prerelease.mjs config reset
+```
+
+The CLI never posts to GitHub; it only reads via `gh` and writes the `--out` file.

@@ -30,6 +30,7 @@ import { fileURLToPath } from "node:url";
 import { BUILTIN_PRESETS as COUNCIL_PRESETS } from "../plugins/ok-council/lib/config.mjs";
 import { MODEL_CATALOG as PR_REVIEW_CATALOG } from "../plugins/ok-pr-review/lib/config.mjs";
 import { MODEL_CATALOG as ISSUE_CYCLE_CATALOG } from "../plugins/ok-issue-cycle/lib/config.mjs";
+import { MODEL_CATALOG as PRERELEASE_CATALOG } from "../plugins/ok-prerelease-verification/lib/config.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -67,6 +68,10 @@ const PER_PLUGIN_TOKENS = {
   "ok-council": ["OK_COUNCIL_HOME", "ok-council"],
   "ok-pr-review": ["OK_PR_REVIEW_HOME", "ok-pr-review"],
   "ok-issue-cycle": ["OK_ISSUE_CYCLE_HOME", "ok-issue-cycle"],
+  "ok-prerelease-verification": [
+    "OK_PRERELEASE_VERIFICATION_HOME",
+    "ok-prerelease-verification",
+  ],
 };
 
 function normalizePerPlugin(text, plugin) {
@@ -78,9 +83,9 @@ function normalizePerPlugin(text, plugin) {
 
 const PARITY_GROUPS = [
   {
-    name: "config.mjs core (council, pr-review, issue-cycle)",
+    name: "config.mjs core (council, pr-review, issue-cycle, prerelease-verification)",
     file: "config.mjs",
-    plugins: ["ok-council", "ok-pr-review", "ok-issue-cycle"],
+    plugins: ["ok-council", "ok-pr-review", "ok-issue-cycle", "ok-prerelease-verification"],
     functions: [
       "deepFreeze",
       "cloneModelSpec",
@@ -90,16 +95,16 @@ const PARITY_GROUPS = [
     ],
   },
   {
-    name: "config.mjs data root (council, pr-review, issue-cycle)",
+    name: "config.mjs data root (council, pr-review, issue-cycle, prerelease-verification)",
     file: "config.mjs",
-    plugins: ["ok-council", "ok-pr-review", "ok-issue-cycle"],
+    plugins: ["ok-council", "ok-pr-review", "ok-issue-cycle", "ok-prerelease-verification"],
     functions: ["resolveDataRoot", "resolveHomeDir", "expandHome"],
     normalize: normalizePerPlugin,
   },
   {
-    name: "enmaas.mjs shared core (pr-review, issue-cycle)",
+    name: "enmaas.mjs shared core (pr-review, issue-cycle, prerelease-verification)",
     file: "enmaas.mjs",
-    plugins: ["ok-pr-review", "ok-issue-cycle"],
+    plugins: ["ok-pr-review", "ok-issue-cycle", "ok-prerelease-verification"],
     functions: [
       "normalizeBaseUrl",
       "stripLeadingSpace",
@@ -140,11 +145,36 @@ const PARITY_GROUPS = [
     ],
   },
   {
-    name: "progress.mjs shared logger (council, pr-review, issue-cycle)",
+    name: "progress.mjs shared logger (council, pr-review, issue-cycle, prerelease-verification)",
     file: "progress.mjs",
-    plugins: ["ok-council", "ok-pr-review", "ok-issue-cycle"],
+    plugins: ["ok-council", "ok-pr-review", "ok-issue-cycle", "ok-prerelease-verification"],
     functions: ["createProgressLogger"],
     wholeFile: true,
+  },
+  {
+    name: "tools.mjs jail (issue-cycle, prerelease-verification)",
+    file: "tools.mjs",
+    plugins: ["ok-issue-cycle", "ok-prerelease-verification"],
+    wholeFile: true,
+  },
+  {
+    name: "stages.mjs shared helpers (issue-cycle, prerelease-verification)",
+    file: "stages.mjs",
+    plugins: ["ok-issue-cycle", "ok-prerelease-verification"],
+    functions: [
+      "defaultExecFn",
+      "errorMessage",
+      "elapsedSeconds",
+      "resolveStreams",
+      "fail",
+      "openJail",
+      "resolveQueryFn",
+      "stripOuterFence",
+      "textOf",
+      "queryValidated",
+      "assertOutDirExists",
+      "writeOutFile",
+    ],
   },
 ];
 
@@ -194,6 +224,7 @@ const CATALOGS = {
   "ok-council": councilModelCatalog(),
   "ok-pr-review": PR_REVIEW_CATALOG,
   "ok-issue-cycle": ISSUE_CYCLE_CATALOG,
+  "ok-prerelease-verification": PRERELEASE_CATALOG,
 };
 
 test("parity: shared MODEL_CATALOG entries are identical across plugins", () => {
