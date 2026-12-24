@@ -427,6 +427,12 @@ export function aggregateVerdict(verdict) {
   return warns.length >= 2 ? "NEEDS WORK" : "READY";
 }
 
+// Model-controlled text must not break the markdown report: escape pipes
+// (GFM table column separators) and collapse newlines (row/list integrity).
+function escapeCell(text) {
+  return String(text).replace(/\|/g, "\\|").replace(/\r?\n/g, " ").trim();
+}
+
 export function renderReadinessReport({
   verdict,
   overall,
@@ -451,7 +457,7 @@ export function renderReadinessReport({
   ];
   for (const criterion of verdict.criteria) {
     lines.push(
-      `| ${criterion.id} | ${criterion.name} | ${criterion.verdict.toUpperCase()} | ${criterion.notes} |`
+      `| ${criterion.id} | ${criterion.name} | ${criterion.verdict.toUpperCase()} | ${escapeCell(criterion.notes)} |`
     );
   }
   lines.push("", `**Overall**: ${overall}`);
@@ -459,14 +465,14 @@ export function renderReadinessReport({
     lines.push(
       "",
       "### Missing Information",
-      ...verdict.missing_information.map((item) => `- ${item}`)
+      ...verdict.missing_information.map((item) => `- ${escapeCell(item)}`)
     );
   }
   if (verdict.whats_good.length > 0) {
     lines.push(
       "",
       "### What's Good",
-      ...verdict.whats_good.map((item) => `- ${item}`)
+      ...verdict.whats_good.map((item) => `- ${escapeCell(item)}`)
     );
   }
   return `${lines.join("\n")}\n`;

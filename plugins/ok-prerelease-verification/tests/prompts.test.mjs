@@ -251,6 +251,32 @@ test("renderReadinessReport renders the table, verdict, and sections", () => {
   assert.match(report, /Clear linked issue/);
 });
 
+test("renderReadinessReport escapes pipes and newlines in model text", () => {
+  const verdict = makeVerdict({
+    5: { verdict: "warn", notes: "runs `oc get pods | grep x`\nsecond line" },
+  });
+  verdict.missing_information = ["step one\nstep two"];
+  verdict.whats_good = ["a | b"];
+  const report = renderReadinessReport({
+    verdict,
+    overall: "NEEDS WORK",
+    owner: "devfile",
+    repo: "devworkspace-operator",
+    number: 123,
+    title: "Fix the widget attribute",
+    linkedIssues: [],
+  });
+  const rowLine = report.split("\n").find((l) => l.startsWith("| 5 |"));
+  assert.ok(rowLine, "expected the criterion 5 row");
+  assert.match(rowLine, /runs `oc get pods \\\| grep x` second line/);
+  const missingLine = report
+    .split("\n")
+    .find((l) => l.startsWith("- step one"));
+  assert.ok(missingLine, "expected a single-line missing-information bullet");
+  assert.equal(missingLine, "- step one step two");
+  assert.match(report, /- a \\\| b/);
+});
+
 test("renderReadinessReport omits empty sections", () => {
   const report = renderReadinessReport({
     verdict: makeVerdict(),
