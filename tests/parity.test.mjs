@@ -157,6 +157,25 @@ const PARITY_GROUPS = [
     plugins: ["ok-issue-cycle", "ok-prerelease-verification"],
     wholeFile: true,
   },
+  {
+    name: "stages.mjs shared helpers (issue-cycle, prerelease-verification)",
+    file: "stages.mjs",
+    plugins: ["ok-issue-cycle", "ok-prerelease-verification"],
+    functions: [
+      "defaultExecFn",
+      "errorMessage",
+      "elapsedSeconds",
+      "resolveStreams",
+      "fail",
+      "openJail",
+      "resolveQueryFn",
+      "stripOuterFence",
+      "textOf",
+      "queryValidated",
+      "assertOutDirExists",
+      "writeOutFile",
+    ],
+  },
 ];
 
 for (const group of PARITY_GROUPS) {
