@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadConfig, resolvePreset } from "../lib/config.mjs";
+import { PLUGIN_VERSION, loadConfig, resolvePreset } from "../lib/config.mjs";
 import { CRITERIA } from "../lib/prompts.mjs";
 import * as stages from "../lib/stages.mjs";
 
@@ -125,6 +125,28 @@ function baseOpts(dir, overrides = {}) {
   };
   return { opts, logs };
 }
+
+test("stage header stamps the current PLUGIN_VERSION", async () => {
+  const dir = makeDir();
+  try {
+    const { opts } = baseOpts(dir, {
+      execFn: makeExecFn(),
+      queryFn: async () => ({ text: VALID_CHECKLIST }),
+    });
+    const result = await runVerifyStage(opts);
+    assert.equal(result.exitCode, 0);
+    const written = readFileSync(opts.outFile, "utf8");
+    assert.match(
+      written,
+      new RegExp(
+        `ok-prerelease-verification@${PLUGIN_VERSION.replace(/\./g, "\\.")}`
+      ),
+      "the stage header must carry the live PLUGIN_VERSION, not a frozen literal"
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test("parsePrRef accepts url and shorthand, rejects garbage", () => {
   assert.deepEqual(parsePrRef(PR_URL), {
