@@ -150,7 +150,7 @@ const READINESS_JSON_CONTRACT = [
 
 export function buildVerifyPrompt({
   prJson,
-  issueTexts,
+  issues,
   diff,
   tools,
   repoAvailable,
@@ -159,9 +159,9 @@ export function buildVerifyPrompt({
     ? "Log verbosity check: search the changed controller logger for `.V(1)`. If it logs at `.V(1)`, info-level messages are invisible at default verbosity — the checklist must verify absence of errors or absence of unexpected resources, NOT presence of info messages."
     : "The repository is not available for this run: skip code-level searches (including the log-verbosity check) and build the checklist from the PR data alone.";
   const issuesBlock =
-    Array.isArray(issueTexts) && issueTexts.length > 0
-      ? issueTexts
-          .map((text, i) => `#### Issue ${i + 1}\n${asText(text)}`)
+    Array.isArray(issues) && issues.length > 0
+      ? issues
+          .map((issue) => `#### Issue #${issue.number}\n${asText(issue.text)}`)
           .join("\n\n")
       : "(none linked or not accessible)";
   return [
@@ -189,7 +189,7 @@ export function buildVerifyPrompt({
 
 export function buildReadinessPrompt({
   prJson,
-  issueTexts,
+  issues,
   comments,
   diff,
   tools,
@@ -200,9 +200,9 @@ export function buildReadinessPrompt({
     "Assess from the PR data, linked issues, comments, and diff alone."
   );
   const issuesBlock =
-    Array.isArray(issueTexts) && issueTexts.length > 0
-      ? issueTexts
-          .map((text, i) => `#### Issue ${i + 1}\n${asText(text)}`)
+    Array.isArray(issues) && issues.length > 0
+      ? issues
+          .map((issue) => `#### Issue #${issue.number}\n${asText(issue.text)}`)
           .join("\n\n")
       : "(none linked or not accessible)";
   const commentsBlock =

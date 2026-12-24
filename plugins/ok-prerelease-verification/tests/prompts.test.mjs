@@ -268,7 +268,7 @@ test("renderReadinessReport omits empty sections", () => {
 test("buildVerifyPrompt embeds the DWO methodology and tool contract", () => {
   const prompt = buildVerifyPrompt({
     prJson: PR_JSON,
-    issueTexts: ["Original bug report body"],
+    issues: [{ number: 100, text: "Original bug report body" }],
     diff: "+diff text",
     tools: [{ name: "read_file" }, { name: "search_code" }, { name: "list_files" }],
     repoAvailable: true,
@@ -278,12 +278,13 @@ test("buildVerifyPrompt embeds the DWO methodology and tool contract", () => {
   assert.match(prompt, /verify claims with the tools/i);
   assert.match(prompt, /Fix the widget attribute/);
   assert.match(prompt, /\+diff text/);
+  assert.match(prompt, /#### Issue #100/);
   assert.match(prompt, /Original bug report body/);
   assert.match(prompt, /fish/i);
 
   const degraded = buildVerifyPrompt({
     prJson: PR_JSON,
-    issueTexts: [],
+    issues: [],
     diff: "+diff text",
     tools: [],
     repoAvailable: false,
@@ -295,7 +296,7 @@ test("buildVerifyPrompt embeds the DWO methodology and tool contract", () => {
 test("buildVerifyPrompt carries the canonical 8-step checklist skeleton", () => {
   const prompt = buildVerifyPrompt({
     prJson: PR_JSON,
-    issueTexts: [],
+    issues: [],
     diff: "+diff text",
     tools: [],
     repoAvailable: true,
@@ -332,7 +333,7 @@ test("validateChecklist rejects placeholders in any fenced code block", () => {
 test("buildReadinessPrompt embeds the six-criterion rubric and JSON contract", () => {
   const prompt = buildReadinessPrompt({
     prJson: PR_JSON,
-    issueTexts: [],
+    issues: [],
     comments: '[{"body": "CI is green"}]',
     diff: "+diff text",
     tools: [],
@@ -350,7 +351,7 @@ test("buildReadinessPrompt embeds the six-criterion rubric and JSON contract", (
 
   const degraded = buildReadinessPrompt({
     prJson: PR_JSON,
-    issueTexts: [],
+    issues: [],
     comments: "",
     diff: "+diff text",
     tools: [],

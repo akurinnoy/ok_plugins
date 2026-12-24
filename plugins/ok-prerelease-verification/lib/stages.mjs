@@ -477,7 +477,7 @@ export async function runVerifyStage(opts) {
     }
     const prompt = buildVerifyPrompt({
       prJson: inputs.prJson,
-      issueTexts: inputs.issues.map((issue) => issue.text),
+      issues: inputs.issues,
       diff: inputs.diff,
       tools: jail?.tools ?? [],
       repoAvailable: Boolean(jail),
@@ -541,7 +541,7 @@ export async function runReadinessStage(opts) {
     });
     const prompt = buildReadinessPrompt({
       prJson: inputs.prJson,
-      issueTexts: inputs.issues.map((issue) => issue.text),
+      issues: inputs.issues,
       comments: inputs.comments,
       diff: inputs.diff,
       tools: jail?.tools ?? [],
