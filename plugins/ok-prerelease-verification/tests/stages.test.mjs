@@ -505,6 +505,28 @@ test("parseLinkedIssues accepts all GitHub closing-keyword forms", async () => {
   );
 });
 
+test("capText places the truncation note on the cut side", async () => {
+  const execFn = makeExecFn({
+    comments: [{ body: "A".repeat(40_000) }],
+    diff: "d".repeat(70_000),
+  });
+  const inputs = await fetchPrInputs({
+    ref: { owner: "devfile", repo: "devworkspace-operator", number: 123 },
+    withComments: true,
+    execFn,
+  });
+  // tail mode (comments): the cut is at the start, so the note leads the kept text
+  assert.match(
+    inputs.comments,
+    /^\.\.\. \[truncated at 30000 chars\]\n/
+  );
+  // head mode (diff): the cut is at the end, so the note trails the kept text
+  assert.match(
+    inputs.diff,
+    /\n\.\.\. \[truncated at 60000 chars\]$/
+  );
+});
+
 test("fetchPrInputs caps the PR body after parsing linked issues", async () => {
   const longBody = `Huge body.\n\nFixes #100\n\n${"bloat ".repeat(10_000)}`;
   const execFn = makeExecFn({

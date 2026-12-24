@@ -312,9 +312,15 @@ function capText(text, max, label, warnings, keep = "head") {
     return text;
   }
   warnings.push(`${label} truncated at ${max} chars`);
-  const kept =
-    keep === "tail" ? text.slice(text.length - max) : text.slice(0, max);
-  return `${kept}\n... [truncated at ${max} chars]`;
+  const note = `... [truncated at ${max} chars]`;
+  if (keep === "tail") {
+    // The cut is at the start of the original: lead with the note so it
+    // cannot read as content that follows the kept text.
+    const kept = text.slice(text.length - max);
+    return `${note}\n${kept}`;
+  }
+  const kept = text.slice(0, max);
+  return `${kept}\n${note}`;
 }
 
 function ghErrorDetail(err) {
