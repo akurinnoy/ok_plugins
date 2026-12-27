@@ -183,10 +183,11 @@ test("plugin.setup registers ok-pr-review with required presets, subcommands, ti
   });
 
   assert.equal(transformCalls, 1);
-  assert.deepEqual(
-    registered.map((s) => s.id),
-    ["ok-pr-review"]
-  );
+  assert.deepEqual(registered.map((s) => s.id), [
+    "ok-pr-review",
+    "ok-pr-review-comments-triage",
+    "ok-pr-review-draft-walkthrough",
+  ]);
 
   const [skill] = registered;
   assert.equal(skill.name, "ok-pr-review");
@@ -255,6 +256,55 @@ test("plugin.setup registers ok-pr-review with required presets, subcommands, ti
     );
   }
 
+  const walkthrough = registered.find(
+    (s) => s.id === "ok-pr-review-draft-walkthrough"
+  );
+  assert.ok(walkthrough, "expected ok-pr-review-draft-walkthrough to be registered");
+  assert.equal(walkthrough.name, "ok-pr-review-draft-walkthrough");
+  assert.ok(walkthrough.description.length > 30);
+  // The description must disambiguate from the incoming-comments skill.
+  assert.ok(
+    walkthrough.description.includes("ok-pr-review-comments-triage"),
+    "Expected walkthrough skill description to name ok-pr-review-comments-triage as the sibling skill"
+  );
+  for (const requiredToken of [
+    "{pr}-comment.md",
+    "pulls/<n>/reviews",
+    '"event": "COMMENT"',
+    "per_page=100",
+    "--paginate",
+    "pulls/comments/<id>",
+  ]) {
+    assert.ok(
+      walkthrough.content.includes(requiredToken),
+      `Expected walkthrough SKILL.md content to include "${requiredToken}"`
+    );
+  }
+
+  const triage = registered.find(
+    (s) => s.id === "ok-pr-review-comments-triage"
+  );
+  assert.ok(triage, "expected ok-pr-review-comments-triage to be registered");
+  assert.equal(triage.name, "ok-pr-review-comments-triage");
+  assert.ok(triage.description.length > 30);
+  // Bidirectional disambiguation: the triage skill must name its siblings.
+  assert.ok(
+    triage.description.includes("ok-pr-review-draft-walkthrough"),
+    "Expected triage skill description to name ok-pr-review-draft-walkthrough as the sibling skill"
+  );
+  for (const requiredToken of [
+    "headRefOid",
+    "reviewThreads",
+    "resolveReviewThread",
+    "isResolved",
+    "git commit -s",
+  ]) {
+    assert.ok(
+      triage.content.includes(requiredToken),
+      `Expected triage SKILL.md content to include "${requiredToken}"`
+    );
+  }
+
   // Verify draft.add throwing on registered skill logs and resolves cleanly
   const origError = console.error;
   const logged = [];
@@ -273,8 +323,11 @@ test("plugin.setup registers ok-pr-review with required presets, subcommands, ti
         },
       })
     );
-    assert.equal(logged.length, 1);
-    assert.match(logged[0], /\[ok-pr-review\]/);
+    // One logged failure per registered skill; setup still resolves.
+    assert.equal(logged.length, 3);
+    for (const entry of logged) {
+      assert.match(entry, /\[ok-pr-review\]/);
+    }
   } finally {
     console.error = origError;
   }
@@ -326,7 +379,7 @@ test("setup() bootstraps a stamped config template under OK_PR_REVIEW_HOME and n
   }
 });
 
-test("legacy cleanup, forbidden references, and v2.4.0 manifest parity across harnesses", () => {
+test("legacy cleanup, forbidden references, and v2.5.0 manifest parity across harnesses", () => {
   // Retired files/directories must not exist
   for (const retiredRel of [
     "PR_REVIEW_WORKFLOW.md",
@@ -361,21 +414,21 @@ test("legacy cleanup, forbidden references, and v2.4.0 manifest parity across ha
   const rootReadme = readFileSync(join(REPO_ROOT, "README.md"), "utf8");
 
   assert.equal(pkg.name, "ok-pr-review");
-  assert.equal(pkg.version, "2.4.0");
+  assert.equal(pkg.version, "2.5.0");
   assert.equal(pkg.type, "module");
   assert.equal(pkg.main, "index.js");
   assert.equal(pkg.dependencies, undefined);
   assert.equal(pkg.devDependencies, undefined);
 
   assert.equal(claudeManifest.name, "ok-pr-review");
-  assert.equal(claudeManifest.version, "2.4.0");
+  assert.equal(claudeManifest.version, "2.5.0");
   assert.ok(
     typeof claudeManifest.description === "string" &&
       claudeManifest.description.length > 20
   );
 
   assert.equal(codexManifest.name, "ok-pr-review");
-  assert.equal(codexManifest.version, "2.4.0");
+  assert.equal(codexManifest.version, "2.5.0");
   assert.equal(codexManifest.skills, "./skills/");
   assert.deepEqual(codexManifest.hooks, {});
 
@@ -396,7 +449,11 @@ test("legacy cleanup, forbidden references, and v2.4.0 manifest parity across ha
       name !== "node_modules" &&
       statSync(join(skillsRoot, name)).isDirectory()
   );
-  assert.deepEqual(skillDirs, ["ok-pr-review"]);
+  assert.deepEqual(skillDirs, [
+    "ok-pr-review",
+    "ok-pr-review-comments-triage",
+    "ok-pr-review-draft-walkthrough",
+  ]);
 
   for (const dirName of skillDirs) {
     assert.ok(dirName.startsWith("ok-"));
@@ -407,6 +464,8 @@ test("legacy cleanup, forbidden references, and v2.4.0 manifest parity across ha
 
   const checkedFiles = [
     join(PLUGIN_ROOT, "skills", "ok-pr-review", "SKILL.md"),
+    join(PLUGIN_ROOT, "skills", "ok-pr-review-comments-triage", "SKILL.md"),
+    join(PLUGIN_ROOT, "skills", "ok-pr-review-draft-walkthrough", "SKILL.md"),
     join(PLUGIN_ROOT, "README.md"),
     ...walkFiles(join(PLUGIN_ROOT, "scripts")),
     ...walkFiles(join(PLUGIN_ROOT, "lib")),

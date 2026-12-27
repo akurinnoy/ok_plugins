@@ -1,6 +1,6 @@
 # ok-pr-review
 
-A zero-dependency multi-harness PR review plugin (`v2.4.0`) for **Claude Code**, **Codex CLI**, and **OpenCode v2**. Runs a deterministic Node.js ESM pipeline over the **EnMaaS HTTP API** with 5 criticality-tiered presets (`--mix`, `--hosted`, `--anthropic`, `--openai`, `--google`), pinned 3-way read-only git worktree inspection (`pr`, `base`, `main`), voice-styled comment drafting, two-pass adversarial fact-checking, and human-gated GitHub review posting.
+A zero-dependency multi-harness PR review plugin (`v2.5.0`) for **Claude Code**, **Codex CLI**, and **OpenCode v2**. Runs a deterministic Node.js ESM pipeline over the **EnMaaS HTTP API** with 5 criticality-tiered presets (`--mix`, `--hosted`, `--anthropic`, `--openai`, `--google`), pinned 3-way read-only git worktree inspection (`pr`, `base`, `main`), voice-styled comment drafting, two-pass adversarial fact-checking, and human-gated GitHub review posting.
 
 ## How It Works
 
@@ -157,6 +157,28 @@ After `run` or `draft`, the skill presents the verdict, finding counts, fact-che
 
 **Progress:** `run`, `summary`, `review`, `deep-review`, `impact`, `draft`, and `learn-repo` narrate each stage and model call on stderr; `--progress-file <path>` mirrors the same events to a file, one `<ISO timestamp> <message>` line per event, and the `ok-pr-review` skill relays new lines while the run is in flight (`BashOutput` in Claude Code; `tail` in OpenCode and Codex).
 
+### `ok-pr-review-draft-walkthrough` — Finding-by-Finding Review Walkthrough
+
+A second skill, `ok-pr-review-draft-walkthrough`, turns a finished review draft (`{pr}-comment.md` from `draft`, or your own review pass) into a posted GitHub review through a per-finding conversation. Nothing reaches GitHub that you have not seen and approved word for word:
+
+- Findings are presented one at a time — essence, nuances or options with trade-offs, a recommendation, and the exact draft comment text (small nits may be batched).
+- You decide per finding: post as-is, post modified, skip, or frame as a follow-up issue.
+- Before posting it re-checks the PR: if the head moved (force-push, author fixes), every `file:line` anchor is re-verified on the new head and already-fixed findings are dropped; all existing review threads and issue comments are re-fetched **with pagination** (`per_page=100` / `--paginate`), so no finding duplicates a thread someone else already opened — continue that thread instead.
+- After your one-word go it posts the approved package as a **single `COMMENT` review** via `gh api -X POST repos/<owner>/<repo>/pulls/<n>/reviews` with a `body` + `comments[]` payload built by a script, then verifies the posted comments **with pagination and text search** (a re-send without checking creates real duplicates), cleans up accidental duplicates and stray pending reviews, and hands you the review URL.
+
+Trigger it with *"walk through the findings"*, *"go over the comments"*, *"triage the draft"*, or *"пройдемось по кожній знахідці"*. It is not for incoming review comments on your own PRs — that is `ok-pr-review-comments-triage`.
+
+### `ok-pr-review-comments-triage` — Incoming Review Comments Triage
+
+A third skill, `ok-pr-review-comments-triage`, works through an external reviewer's comments (bot or human) on **your** pull request one thread at a time, with you deciding each item before any code change or reply:
+
+- Setup fetches all review threads via `gh api graphql` and records the `headRefOid` — a later pass anchored to an older head is stale, and its comments may already be obsolete.
+- Each comment gets a brief restatement, an analysis checked against the shipped code (not the reviewer's confidence), a twin check for the same claim elsewhere, then your verdict: `fix`, `reply`, `fold into <other item>`, or `skip`.
+- Fixes land as local edits — one issue per signed commit, a behavior fix ships with a test that fails without it, and pushes happen only on your explicit confirmation. Replies go out after the fix is pushed, with the commit SHA.
+- Threads are resolved via the `resolveReviewThread` GraphQL mutation only after the fix is pushed and the reply is posted, with the `isResolved` result verified. A thread waiting on something real stays open, with the blocker named.
+
+Trigger it with *"triage the review"*, *"work through the review comments"*, or *"розбери коментарі ревʼюерів"*. It is not for reviewing a diff on your own initiative (that is `ok-pr-review`) or for walking your own drafted review before posting (that is `ok-pr-review-draft-walkthrough`).
+
 ### Direct CLI Commands
 
 ```bash
@@ -201,7 +223,7 @@ On first run the plugin writes a commented template to `~/.ok-plugins/ok-pr-revi
 // Regenerate with: node scripts/pr-review.mjs config reset
 {
   // "defaultPreset": "mix",
-  "$generatedBy": "ok-pr-review@2.4.0"
+  "$generatedBy": "ok-pr-review@2.5.0"
 }
 ```
 
@@ -210,7 +232,7 @@ To change the default preset, uncomment the single `"defaultPreset"` line and se
 ```jsonc
 {
   "defaultPreset": "hosted",
-  "$generatedBy": "ok-pr-review@2.4.0"
+  "$generatedBy": "ok-pr-review@2.5.0"
 }
 ```
 
@@ -277,12 +299,14 @@ All review artifacts and cached worktrees are stored under `${OK_PR_REVIEW_HOME:
 
 ```text
 plugins/ok-pr-review/
-├── .claude-plugin/plugin.json         # Claude Code manifest (v2.4.0)
-├── .codex-plugin/plugin.json          # Codex CLI manifest (v2.4.0)
+├── .claude-plugin/plugin.json         # Claude Code manifest (v2.5.0)
+├── .codex-plugin/plugin.json          # Codex CLI manifest (v2.5.0)
 ├── package.json                       # OpenCode v2 ESM package manifest (zero dependencies)
 ├── index.js                           # OpenCode v2 skill registration via ctx.skill.transform
 ├── skills/
-│   └── ok-pr-review/SKILL.md          # Unified PR review skill + human posting gate
+│   ├── ok-pr-review/SKILL.md            # Unified PR review skill + human posting gate
+│   ├── ok-pr-review-comments-triage/SKILL.md # Incoming review comments triage on the user's own PRs
+│   └── ok-pr-review-draft-walkthrough/SKILL.md # Finding-by-finding review walkthrough + COMMENT-review posting
 ├── scripts/
 │   ├── pr-review.mjs                  # Main CLI entrypoint
 │   ├── fetch-summary-data.sh          # Parallel gh summary metadata/files/diff fetcher
