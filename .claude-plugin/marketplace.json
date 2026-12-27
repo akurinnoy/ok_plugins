@@ -45,6 +45,16 @@
       "source": "./plugins/ok-issue-cycle",
       "category": "productivity",
       "homepage": "https://github.com/akurinnoy/ok_plugins/tree/main/plugins/ok-issue-cycle"
+    },
+    {
+      "name": "ok-orchestrator",
+      "description": "Multi-agent task orchestration: an orchestrator session drives dedicated worker sessions through long task cycles with liveness monitoring, delegated verification, stall recovery, context-window management, and human-gated shipping",
+      "author": {
+        "name": "Oleksii Kurinnyi"
+      },
+      "source": "./plugins/ok-orchestrator",
+      "category": "productivity",
+      "homepage": "https://github.com/akurinnoy/ok_plugins/tree/main/plugins/ok-orchestrator"
     }
   ]
 }

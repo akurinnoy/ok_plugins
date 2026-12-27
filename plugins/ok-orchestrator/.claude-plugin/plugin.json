@@ -1,0 +1,8 @@
+{
+  "name": "ok-orchestrator",
+  "version": "1.0.0",
+  "description": "Multi-agent task orchestration: an orchestrator session drives dedicated worker sessions through long task cycles with liveness monitoring, delegated verification, stall recovery, context-window management, and human-gated shipping",
+  "author": {
+    "name": "Oleksii Kurinnyi"
+  }
+}
