@@ -168,6 +168,17 @@ A second skill, `ok-pr-review-draft-walkthrough`, turns a finished review draft 
 
 Trigger it with *"walk through the findings"*, *"go over the comments"*, *"triage the draft"*, or *"пройдемось по кожній знахідці"*. It is not for incoming review comments on your own PRs — that is `ok-pr-review-comments-triage`.
 
+### `ok-pr-review-comments-triage` — Incoming Review Comments Triage
+
+A third skill, `ok-pr-review-comments-triage`, works through an external reviewer's comments (bot or human) on **your** pull request one thread at a time, with you deciding each item before any code change or reply:
+
+- Setup fetches all review threads via `gh api graphql` and records the `headRefOid` — a later pass anchored to an older head is stale, and its comments may already be obsolete.
+- Each comment gets a brief restatement, an analysis checked against the shipped code (not the reviewer's confidence), a twin check for the same claim elsewhere, then your verdict: `fix`, `reply`, `fold into <other item>`, or `skip`.
+- Fixes land as local edits — one issue per signed commit, a behavior fix ships with a test that fails without it, and pushes happen only on your explicit confirmation. Replies go out after the fix is pushed, with the commit SHA.
+- Threads are resolved via the `resolveReviewThread` GraphQL mutation only after the fix is pushed and the reply is posted, with the `isResolved` result verified. A thread waiting on something real stays open, with the blocker named.
+
+Trigger it with *"triage the review"*, *"work through the review comments"*, or *"розбери коментарі ревʼюерів"*. It is not for reviewing a diff on your own initiative (that is `ok-pr-review`) or for walking your own drafted review before posting (that is `ok-pr-review-draft-walkthrough`).
+
 ### Direct CLI Commands
 
 ```bash
@@ -294,6 +305,7 @@ plugins/ok-pr-review/
 ├── index.js                           # OpenCode v2 skill registration via ctx.skill.transform
 ├── skills/
 │   ├── ok-pr-review/SKILL.md            # Unified PR review skill + human posting gate
+│   ├── ok-pr-review-comments-triage/SKILL.md # Incoming review comments triage on the user's own PRs
 │   └── ok-pr-review-draft-walkthrough/SKILL.md # Finding-by-finding review walkthrough + COMMENT-review posting
 ├── scripts/
 │   ├── pr-review.mjs                  # Main CLI entrypoint
