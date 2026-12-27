@@ -185,7 +185,7 @@ test("plugin.setup registers ok-pr-review with required presets, subcommands, ti
   assert.equal(transformCalls, 1);
   assert.deepEqual(
     registered.map((s) => s.id),
-    ["ok-pr-review", "ok-pr-review-walkthrough"]
+    ["ok-pr-review", "ok-pr-review-draft-walkthrough"]
   );
 
   const [skill] = registered;
@@ -256,12 +256,12 @@ test("plugin.setup registers ok-pr-review with required presets, subcommands, ti
   }
 
   const [walkthrough] = registered.slice(1);
-  assert.equal(walkthrough.name, "ok-pr-review-walkthrough");
+  assert.equal(walkthrough.name, "ok-pr-review-draft-walkthrough");
   assert.ok(walkthrough.description.length > 30);
   // The description must disambiguate from the incoming-comments skill.
   assert.ok(
-    walkthrough.description.includes("ok-pr-review-triage"),
-    "Expected walkthrough skill description to name ok-pr-review-triage as the sibling skill"
+    walkthrough.description.includes("ok-pr-review-comments-triage"),
+    "Expected walkthrough skill description to name ok-pr-review-comments-triage as the sibling skill"
   );
   for (const requiredToken of [
     "{pr}-comment.md",
@@ -421,7 +421,7 @@ test("legacy cleanup, forbidden references, and v2.4.0 manifest parity across ha
       name !== "node_modules" &&
       statSync(join(skillsRoot, name)).isDirectory()
   );
-  assert.deepEqual(skillDirs, ["ok-pr-review", "ok-pr-review-walkthrough"]);
+  assert.deepEqual(skillDirs, ["ok-pr-review", "ok-pr-review-draft-walkthrough"]);
 
   for (const dirName of skillDirs) {
     assert.ok(dirName.startsWith("ok-"));
@@ -432,7 +432,7 @@ test("legacy cleanup, forbidden references, and v2.4.0 manifest parity across ha
 
   const checkedFiles = [
     join(PLUGIN_ROOT, "skills", "ok-pr-review", "SKILL.md"),
-    join(PLUGIN_ROOT, "skills", "ok-pr-review-walkthrough", "SKILL.md"),
+    join(PLUGIN_ROOT, "skills", "ok-pr-review-draft-walkthrough", "SKILL.md"),
     join(PLUGIN_ROOT, "README.md"),
     ...walkFiles(join(PLUGIN_ROOT, "scripts")),
     ...walkFiles(join(PLUGIN_ROOT, "lib")),

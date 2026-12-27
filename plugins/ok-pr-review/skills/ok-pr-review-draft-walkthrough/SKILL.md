@@ -1,9 +1,9 @@
 ---
-name: ok-pr-review-walkthrough
-description: "Walk the user through a drafted PR review finding by finding and post only what they approve, as a single COMMENT review via gh api. Use when a review draft is ready (from the ok-pr-review pipeline or the user's own pass) and the user wants to go over it before posting - 'walk through the findings', 'go over the comments', 'triage the draft', 'пройдемось по кожній знахідці'. Per finding the user decides: post as-is, modify, skip, or frame as a follow-up issue. Not for incoming review comments on the user's own PRs - that is ok-pr-review-triage."
+name: ok-pr-review-draft-walkthrough
+description: "Walk the user through a drafted PR review finding by finding and post only what they approve, as a single COMMENT review via gh api. Use when a review draft is ready (from the ok-pr-review pipeline or the user's own pass) and the user wants to go over it before posting - 'walk through the findings', 'go over the comments', 'triage the draft', 'пройдемось по кожній знахідці'. Per finding the user decides: post as-is, modify, skip, or frame as a follow-up issue. Not for incoming review comments on the user's own PRs - that is ok-pr-review-comments-triage."
 ---
 
-# `ok-pr-review-walkthrough` — Finding-by-Finding Review Walkthrough
+# `ok-pr-review-draft-walkthrough` — Finding-by-Finding Review Walkthrough
 
 ## Purpose
 
