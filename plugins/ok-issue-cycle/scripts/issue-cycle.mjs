@@ -214,7 +214,7 @@ function formatPresetsMarkdown(config) {
       "| Role | Name | Wire ID | Protocol | Effort |",
       "| --- | --- | --- | --- | --- |"
     );
-    for (const role of ["planner", "implementer", "reviewer"]) {
+    for (const role of ["planner", "implementer", "tester", "reviewer"]) {
       const model = preset[role];
       lines.push(
         `| ${role} | \`${model.name}\` | \`${model.modelId}\` | \`${model.protocol}\` | ${model.effort ? `\`${model.effort}\`` : "—"} |`

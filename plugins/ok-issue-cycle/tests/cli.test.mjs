@@ -109,8 +109,8 @@ test(
     assert.deepEqual(parsed.overrides, ["defaultPreset"]);
     assert.deepEqual(Object.keys(parsed.presets), Object.keys(BUILTIN_PRESETS));
     for (const preset of Object.values(parsed.presets)) {
-      assert.deepEqual(Object.keys(preset), ["name", "planner", "implementer", "reviewer"]);
-      for (const role of ["planner", "implementer", "reviewer"]) {
+      assert.deepEqual(Object.keys(preset), ["name", "planner", "implementer", "tester", "reviewer"]);
+      for (const role of ["planner", "implementer", "tester", "reviewer"]) {
         assert.ok(preset[role].name);
         assert.ok(preset[role].modelId);
         assert.ok(preset[role].protocol);
