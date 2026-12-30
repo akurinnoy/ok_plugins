@@ -175,7 +175,7 @@ test("catalog and presets expose the required frozen role mappings", () => {
 });
 
 test("template parses as shipped and with its defaultPreset setting enabled", () => {
-  assert.equal(PLUGIN_VERSION, "2.2.1");
+  assert.equal(PLUGIN_VERSION, "2.3.0");
   assert.equal(DEFAULT_BASE_URL, "https://api.enmaas.devshift.net");
   assert.equal(DEFAULT_TIMEOUT_MS, 600_000);
   assert.equal(
@@ -186,12 +186,12 @@ test("template parses as shipped and with its defaultPreset setting enabled", ()
 // Regenerate with: node scripts/issue-cycle.mjs config reset
 {
   // "defaultPreset": "hosted",
-  "$generatedBy": "ok-issue-cycle@2.2.1"
+  "$generatedBy": "ok-issue-cycle@2.3.0"
 }
 `
   );
   assert.deepEqual(JSON.parse(stripJsoncComments(CONFIG_TEMPLATE)), {
-    $generatedBy: "ok-issue-cycle@2.2.1",
+    $generatedBy: "ok-issue-cycle@2.3.0",
   });
 
   const enabled = CONFIG_TEMPLATE.replace(
@@ -200,7 +200,7 @@ test("template parses as shipped and with its defaultPreset setting enabled", ()
   );
   assert.deepEqual(JSON.parse(stripJsoncComments(enabled)), {
     defaultPreset: "hosted",
-    $generatedBy: "ok-issue-cycle@2.2.1",
+    $generatedBy: "ok-issue-cycle@2.3.0",
   });
 });
 
@@ -383,7 +383,7 @@ test("loadConfig accepts only defaultPreset, honors environment base URL, and no
 
     writeFileSync(
       configPath,
-      JSON.stringify({ $generatedBy: "ok-issue-cycle@2.2.1", $extra: true })
+      JSON.stringify({ $generatedBy: "ok-issue-cycle@2.3.0", $extra: true })
     );
     const clean = captureStderr();
     const defaultConfig = loadConfig({

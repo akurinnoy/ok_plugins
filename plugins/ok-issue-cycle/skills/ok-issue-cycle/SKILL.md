@@ -6,13 +6,13 @@ argument-hint: "<#issue> [--repo owner/repo] [--preset <name>] [--council|--no-c
 
 # `ok-issue-cycle` — Issue-to-PR Cycle
 
-Automates the full GitHub issue-to-PR cycle across **Claude Code**, **Codex CLI**, and **OpenCode v2**. It fetches a GitHub issue, routes the design phase by complexity (`simple` → skip design, `medium` → interactive `brainstorming`, `architectural` → cross-model `ok-council`), then drives the rest of the cycle from one **preset** (`hosted`, `anthropic`, `openai`, `google`): the `planner` model writes the spec and the plan, the `implementer` model builds each task under strict TDD, and the `reviewer` model reviews every task's commits. Two-tier verification, blocking documentation checks, and explicit human gates close the cycle before anything ships.
+Automates the full GitHub issue-to-PR cycle across **Claude Code**, **Codex CLI**, and **OpenCode v2**. It fetches a GitHub issue, routes the design phase by complexity (`simple` → skip design, `medium` → interactive `brainstorming`, `architectural` → cross-model `ok-council`), then drives the rest of the cycle from one **preset** (`hosted`, `anthropic`, `openai`, `google`): the `planner` model writes the spec and the plan, the `implementer` model builds each task under strict TDD, the `tester` model reviews each task's tests, and the `reviewer` model reviews every task's commits. Two-tier verification, blocking documentation checks, and explicit human gates close the cycle before anything ships.
 
 ## Arguments
 
 - `<#issue>` or `<owner/repo#issue>` (required): GitHub issue number
 - `--repo <owner/repo>` (optional): Target GitHub repository when not detectable from `git remote`
-- `--preset <name>` (optional): `hosted` | `anthropic` | `openai` | `google`. Selects the `planner` / `implementer` / `reviewer` models for every routed phase. When omitted, the default comes from `config.json` (`defaultPreset`) or the built-in default `hosted`.
+- `--preset <name>` (optional): `hosted` | `anthropic` | `openai` | `google`. Selects the `planner` / `implementer` / `tester` / `reviewer` models for every routed phase. When omitted, the default comes from `config.json` (`defaultPreset`) or the built-in default `hosted`.
 - **Design routing overrides** (optional, mutually exclusive):
   - `--council`: Force `ok-council` multi-model spec design regardless of complexity
   - `--no-council` (alias `--brainstorm`): Force interactive `brainstorming` regardless of complexity
@@ -57,11 +57,11 @@ No Superpowers skill other than `brainstorming` is invoked by this skill: planni
 
 ## Implementer Dispatch Table
 
-The `implementer` role is the only role that runs on a harness subagent (`planner` and `reviewer` call EnMaaS directly through the CLI and are harness-independent). Dispatch each implementer and fix subagent with the `model` resolved by the lookup rule below for the active harness and preset. The implementer's wire ID is the `Wire ID` in the preset's `implementer` row of `node <plugin-root>/scripts/issue-cycle.mjs presets`.
+The `implementer` role is the only role that runs on a harness subagent (`planner`, `tester`, and `reviewer` call EnMaaS directly through the CLI and are harness-independent). Dispatch each implementer and fix subagent with the `model` resolved by the lookup rule below for the active harness and preset. The implementer's wire ID is the `Wire ID` in the preset's `implementer` row of `node <plugin-root>/scripts/issue-cycle.mjs presets`.
 
 | Preset | Implementer model | OpenCode v2 | Claude Code | Codex CLI |
 |---|---|---|---|---|
-| `hosted` | `inkling-2-small` | `inkling/Inkling-2-Small` | `rits/thinkingmachines/Inkling-2-Small` | `rits/thinkingmachines/Inkling-2-Small` |
+| `hosted` | `ergo` | `ergo/Ergo` | `rits/Amazon-FMR/Ergo` (add to picker) | `rits/Amazon-FMR/Ergo` (add to picker) |
 | `anthropic` | `claude-sonnet-5.5` | `anthropic/claude-sonnet-5-5` | `claude-sonnet-5-5` | not dispatchable |
 | `openai` | `gpt-6-luna` | `openai/gpt-6-luna` | not dispatchable (add to picker) | not dispatchable |
 | `google` | `gemini-4-neon` | `google/gemini-4-neon` | not dispatchable (add to picker) | not dispatchable |
@@ -108,7 +108,7 @@ Other dispatch errors are not model-not-found and must not trigger the fallback.
    | **`architectural`** | Cross-component or multi-repo work, new module/service, API/CRD/schema/protocol change, multi-wave execution, or genuine architectural trade-offs | **Phase 1a: `ok-council`** |
 
 6. Announce:
-   > "Fetched issue #`<N>`: `<title>`. Complexity: `<simple|medium|architectural>` (`<auto|override>`) → `<skipping design | starting brainstorming | starting ok-council>`. Preset: `<name>` (`<explicit|config|default>`; planner `<model>`, implementer `<model>`, reviewer `<model>`)."
+   > "Fetched issue #`<N>`: `<title>`. Complexity: `<simple|medium|architectural>` (`<auto|override>`) → `<skipping design | starting brainstorming | starting ok-council>`. Preset: `<name>` (`<explicit|config|default>`; planner `<model>`, implementer `<model>`, tester `<model>`, reviewer `<model>`)."
 
 ## Phase 1: Design
 
@@ -195,13 +195,14 @@ For each task:
 3. **Determine the affected worktrees:** after the subagent finishes, check every worktree in play: `timeout 30 git rev-parse HEAD` → `<head>` and `timeout 30 git status --porcelain`. A worktree is *affected* if its `<head>` differs from its `<base>` or it has uncommitted changes (with or without new commits). Per-worktree range: `<base>..<head>`.
    - No affected worktree (no new commits and no changes anywhere): the implementer did not deliver. Apply the retry rule from the dispatch section (inspect first; never blind-retry), then report to the user.
    - An affected worktree with uncommitted changes (with or without new commits): the implementer broke the commit rule — have a fix subagent commit them with `git commit -s` (or ask the user) before reviewing, then recompute that worktree's `<head>`, so every range covers all of the work.
-4. **Review** each affected worktree with the `reviewer` model. First write the task's FULL text from the plan (title, every checkbox step, and the Files/Interfaces details) to `<run-dir>/task-<K>.md` (`<K>` = the task number; a run-dir write the orchestrator makes itself). Then run the `review` stage once per affected worktree:
+4. **Review and test-review** each affected worktree with the `reviewer` and `tester` models. First write the task's FULL text from the plan (title, every checkbox step, and the Files/Interfaces details) to `<run-dir>/task-<K>.md` (`<K>` = the task number; a run-dir write the orchestrator makes itself). Then run each stage once per affected worktree — `review` for correctness, `test-review` for test quality (the two lenses are disjoint by design):
    ```bash
    timeout 900 node <plugin-root>/scripts/issue-cycle.mjs review --repo <worktree-path> --range <per-worktree-range> --task "$(cat <run-dir>/task-<K>.md)" [--preset <name>] --progress-file "<progress-path>"
+   timeout 900 node <plugin-root>/scripts/issue-cycle.mjs test-review --repo <worktree-path> --range <per-worktree-range> --task "$(cat <run-dir>/task-<K>.md)" [--preset <name>] --progress-file "<progress-path>"
    ```
    Pass the task through `$(cat ...)` rather than typing it inline: plan titles contain backticks, which the shell would run as commands inside double quotes, whereas command-substitution output is not re-evaluated.
-   Each verdict JSON arrives on stdout. Exit `0` → that worktree is approved. Exit `1` → changes requested (step 5). Exit `2` → fix the invocation. Exit `3` → report the runtime failure to the user; never treat it as approval. The task passes review only when every affected worktree's review approves; move to the next task only then.
-5. **Fix once:** for each worktree whose review returned `1`, dispatch a fix subagent (same `model` rule) with that worktree's `findings` and `summary`, the original task text, and the TDD discipline above; it commits its fix with `git commit -s`. Then re-run the review for that worktree over `<base>..<new-head>`. If any second review still returns `1`, stop the loop and present the remaining findings to the user instead of iterating further.
+   Each verdict JSON arrives on stdout. Exit `0` → that stage approves the worktree. Exit `1` → changes requested (step 5). Exit `2` → fix the invocation. Exit `3` → report the runtime failure to the user; never treat it as approval. A worktree passes only when both stages approve it; the task passes only when every affected worktree is approved by both; move to the next task only then.
+5. **Fix once:** for each worktree where either stage returned `1`, dispatch ONE fix subagent (same `model` rule) with that worktree's merged findings from both verdicts (deduplicate findings reported by both stages by file and topic, keeping the higher severity on collisions) plus the `summary` lines, the original task text, and the TDD discipline above; it commits its fix with `git commit -s`. Then re-run both stages for that worktree over `<base>..<new-head>`. If any second round still returns `1`, stop the loop and present the remaining findings to the user instead of iterating further.
 6. Every commit in the loop is signed off (`git commit -s`); the loop commits per task, so each task ends with its own commit(s) before the next one starts.
 
 When all tasks are done, continue to Phase 5.

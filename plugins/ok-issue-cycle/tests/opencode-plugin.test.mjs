@@ -210,9 +210,10 @@ test("plugin.setup registers ok-issue-cycle with valid metadata, workflow invari
     "issue-cycle.mjs spec",
     "issue-cycle.mjs plan",
     "issue-cycle.mjs review",
+    "issue-cycle.mjs test-review",
     "mkdir -p",
-    "inkling/Inkling-2-Small",
-    "rits/thinkingmachines/Inkling-2-Small",
+    "ergo/Ergo",
+    "rits/Amazon-FMR/Ergo",
     "anthropic/claude-sonnet-5-5",
     "openai/gpt-6-luna",
     "google/gemini-4-neon",
@@ -253,6 +254,11 @@ test("plugin.setup registers ok-issue-cycle with valid metadata, workflow invari
     skill.content,
     /Dispatch with the harness-specific ID from the table when the cell names one; otherwise attempt the implementer's wire ID/
   );
+  assert.match(
+    skill.content,
+    /\| `hosted` \| `ergo` \| `ergo\/Ergo` \| `rits\/Amazon-FMR\/Ergo` \(add to picker\) \| `rits\/Amazon-FMR\/Ergo` \(add to picker\) \|/
+  );
+  assert.doesNotMatch(skill.content, /`hosted` \| `inkling-2-small`/);
   assert.match(phase1bSection, /git check-ignore -q/);
   assert.match(phase1bSection, /regardless of whether a commit happened/);
   assert.doesNotMatch(phase1bSection, /approved spec is committed/);
@@ -266,10 +272,14 @@ test("plugin.setup registers ok-issue-cycle with valid metadata, workflow invari
   assert.match(phase4Section, /--task "\$\(cat <run-dir>\/task-<K>\.md\)"/);
   assert.match(phase4Section, /uncommitted changes \(with or without new commits\)/);
   assert.match(phase4Section, /branch-point commit/);
+  assert.match(phase4Section, /test-review/);
+  assert.match(phase4Section, /merged findings/i);
+  assert.match(phase4Section, /dedup/i);
   const phase0Section = skill.content.split("## Phase 0:")[1]?.split("## Phase 1:")[0] ?? "";
   assert.match(phase0Section, /STOP[^\n]*Unknown preset|Unknown preset[^\n]*STOP/);
   assert.match(phase0Section, /removed 1\.0\.0 standalone preset flags/);
   assert.match(phase0Section, /--council-preset <name>/);
+  assert.match(phase0Section, /tester `<model>`/);
   assert.match(skill.content, /treat as `3`/);
   assert.match(skill.content, /`124`/);
   assert.match(skill.content, /council\.mjs run --preset <council-preset>/);
@@ -285,7 +295,7 @@ test("plugin.setup registers ok-issue-cycle with valid metadata, workflow invari
   );
   assert.match(
     readFileSync(join(tmpHome, "config.json"), "utf8"),
-    /"\$generatedBy": "ok-issue-cycle@2\.2\.1"/
+    /"\$generatedBy": "ok-issue-cycle@2\.3\.0"/
   );
 
   // Verify draft.add throwing on a real registered skill logs and resolves cleanly
@@ -327,18 +337,18 @@ test("manifests, marketplace registration, frontmatter single-line description, 
   const rootReadme = readFileSync(join(REPO_ROOT, "README.md"), "utf8");
 
   assert.equal(pkg.name, "ok-issue-cycle");
-  assert.equal(pkg.version, "2.2.1");
+  assert.equal(pkg.version, "2.3.0");
   assert.equal(pkg.type, "module");
   assert.equal(pkg.main, "index.js");
   assert.equal(pkg.dependencies, undefined);
   assert.equal(pkg.devDependencies, undefined);
 
   assert.equal(claudeManifest.name, "ok-issue-cycle");
-  assert.equal(claudeManifest.version, "2.2.1");
+  assert.equal(claudeManifest.version, "2.3.0");
   assert.ok(typeof claudeManifest.description === "string" && claudeManifest.description.length > 10);
 
   assert.equal(codexManifest.name, "ok-issue-cycle");
-  assert.equal(codexManifest.version, "2.2.1");
+  assert.equal(codexManifest.version, "2.3.0");
   assert.equal(codexManifest.skills, "./skills/");
   assert.deepEqual(codexManifest.hooks, {});
 
