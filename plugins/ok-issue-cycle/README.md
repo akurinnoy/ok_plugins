@@ -116,7 +116,7 @@ Because the check is attempt-and-catch, adding a model to the harness picker (fo
 
 ## CLI Reference
 
-The plugin ships a self-contained CLI (Node >= 20, zero npm dependencies) used by the skill and runnable by hand. The `spec`, `plan`, and `review` stages call EnMaaS directly and need `ENMAAS_API_KEY`; `presets` and `config reset` work fully offline.
+The plugin ships a self-contained CLI (Node >= 20, zero npm dependencies) used by the skill and runnable by hand. The `spec`, `plan`, `review`, and `test-review` stages call EnMaaS directly and need `ENMAAS_API_KEY`; `presets` and `config reset` work fully offline.
 
 ```bash
 node plugins/ok-issue-cycle/scripts/issue-cycle.mjs presets [--json]
@@ -124,6 +124,7 @@ node plugins/ok-issue-cycle/scripts/issue-cycle.mjs config reset [--data-root <d
 node plugins/ok-issue-cycle/scripts/issue-cycle.mjs spec --repo <path> --issue <file> --verdict <file> --out <file> [--preset <name>] [--timeout-ms <ms>] [--progress-file <path>]
 node plugins/ok-issue-cycle/scripts/issue-cycle.mjs plan --repo <path> (--spec <file> | --issue <file>) --out <file> [--preset <name>] [--timeout-ms <ms>] [--progress-file <path>]
 node plugins/ok-issue-cycle/scripts/issue-cycle.mjs review --repo <path> --range <base>..<head> [--task <text>] [--preset <name>] [--timeout-ms <ms>] [--progress-file <path>]
+node plugins/ok-issue-cycle/scripts/issue-cycle.mjs test-review --repo <path> --range <base>..<head> [--task <text>] [--preset <name>] [--timeout-ms <ms>] [--progress-file <path>]
 ```
 
 | Subcommand | What it does |
@@ -139,16 +140,16 @@ node plugins/ok-issue-cycle/scripts/issue-cycle.mjs review --repo <path> --range
 
 - `spec` and `plan` write **only** `--out` and never create parent directories: the target directory must already exist (a missing parent exits `2` with nothing written). The skill runs `mkdir -p` first.
 - Stage output is validated (verdict JSON schema; plan structure). On failure the model is re-prompted once, then the stage exits `3` with the raw output in the error.
-- Large diffs passed to `review` are capped (200,000 characters) with an explicit truncation notice in the prompt.
+- Large diffs passed to `review` and `test-review` are capped (200,000 characters) with an explicit truncation notice in the prompt.
 - `--timeout-ms` defaults to `600000`. `ENMAAS_BASE_URL` overrides the gateway (default `https://api.enmaas.devshift.net`).
-- **Progress:** `spec`, `plan`, and `review` narrate each stage and model call on stderr (`[plan] <model> started`, `[plan] done in <S>s`, `[review] failed in <S>s: ...`); `--progress-file <path>` mirrors the same events to a file, one `<ISO timestamp> <message>` line per event, and the `ok-issue-cycle` skill relays new lines while the run is in flight (`BashOutput` in Claude Code; `tail` in OpenCode and Codex).
+- **Progress:** `spec`, `plan`, `review`, and `test-review` narrate each stage and model call on stderr (`[plan] <model> started`, `[plan] done in <S>s`, `[review] failed in <S>s: ...`); `--progress-file <path>` mirrors the same events to a file, one `<ISO timestamp> <message>` line per event, and the `ok-issue-cycle` skill relays new lines while the run is in flight (`BashOutput` in Claude Code; `tail` in OpenCode and Codex).
 
 **Exit codes (uniform):**
 
 | Code | Meaning |
 |---|---|
-| `0` | Success / `review` approved |
-| `1` | `review` returned `changes-requested` |
+| `0` | Success / `review` (or `test-review`) approved |
+| `1` | `review` or `test-review` returned `changes-requested` |
 | `2` | Usage error: missing/bad flags, missing or unreadable input file, empty diff range (`No changes in range`) |
 | `3` | Runtime failure: missing `ENMAAS_API_KEY`, EnMaaS transport error, timeout, or output failing validation after one retry |
 
@@ -201,7 +202,7 @@ There is no automatic migration between plugin versions — reset, then diff aga
 
 1. **Node.js >= 20** (the CLI and the OpenCode v2 plugin use Node built-ins only).
 2. **GitHub CLI (`gh`)** authenticated for the target repository (`gh auth status`).
-3. **`ENMAAS_API_KEY`** environment variable for the `spec`, `plan`, and `review` stages. Optional: `ENMAAS_BASE_URL` (gateway override) and `OK_ISSUE_CYCLE_HOME` (data root; falls back to `OK_PLUGINS_HOME`/`~/.ok-plugins/ok-issue-cycle`).
+3. **`ENMAAS_API_KEY`** environment variable for the `spec`, `plan`, `review`, and `test-review` stages. Optional: `ENMAAS_BASE_URL` (gateway override) and `OK_ISSUE_CYCLE_HOME` (data root; falls back to `OK_PLUGINS_HOME`/`~/.ok-plugins/ok-issue-cycle`).
 4. **[Superpowers](https://github.com/obra/superpowers)** `brainstorming` (for `medium` / `--no-council` runs) and `using-git-worktrees` installed in your agent harness. `writing-plans` and `subagent-driven-development` are **no longer required**.
 5. **[`ok-council`](../ok-council)** (optional, required for `architectural` / `--council` runs; if missing and `--council` wasn't forced, `ok-issue-cycle` warns and falls back to `brainstorming`).
 
@@ -248,13 +249,13 @@ plugins/ok-issue-cycle/
 ├── skills/
 │   └── ok-issue-cycle/SKILL.md        # Issue-to-PR cycle skill + human gates
 ├── scripts/
-│   └── issue-cycle.mjs                # CLI entrypoint (presets, config reset, spec, plan, review)
+│   └── issue-cycle.mjs                # CLI entrypoint (presets, config reset, spec, plan, review, test-review)
 └── lib/
     ├── config.mjs                     # Presets, model catalog, one-key config loader/template/reset
     ├── enmaas.mjs                     # Multi-protocol EnMaaS client + multi-turn tool loop
     ├── tools.mjs                      # Realpath-jailed read-only read_file, search_code, list_files
     ├── prompts.mjs                    # Spec / plan / review prompts and output contracts
-    └── stages.mjs                     # spec, plan, review stage runners and validation
+    └── stages.mjs                     # spec, plan, review, test-review stage runners and validation
 ```
 
 ## Development & Tests
