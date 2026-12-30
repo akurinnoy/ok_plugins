@@ -11,13 +11,14 @@ import {
   buildPlanPrompt,
   buildReviewPrompt,
   buildSpecPrompt,
+  buildTestReviewPrompt,
   extractTrailingJson,
   parseVerdict,
   validatePlan,
 } from "../lib/prompts.mjs";
 import * as stages from "../lib/stages.mjs";
 
-const { runPlanStage, runReviewStage, runSpecStage } = stages;
+const { runPlanStage, runReviewStage, runSpecStage, runTestReviewStage } = stages;
 
 const preset = resolvePreset(
   loadConfig({ env: { OK_ISSUE_CYCLE_HOME: join(tmpdir(), "ok-issue-cycle-none") }, stderr: () => {} })
@@ -879,5 +880,132 @@ test(
     assert.equal(same.exitCode, 2);
     assert.match(same.output, /No changes in range HEAD\.\.HEAD/);
     assert.equal(calls.length, 0);
+  })
+);
+
+test("buildTestReviewPrompt scopes the tester to test quality only", () => {
+  const tools = [
+    { name: "read_file", description: "Read a file", usage: "read_file <path>" },
+  ];
+  const prompt = buildTestReviewPrompt({ diff: "d", task: "T", tools });
+  assert.match(prompt, /You are the tester/);
+  assert.match(prompt, /Assess ONLY the test quality/);
+  assert.match(prompt, /acceptance criteri/i);
+  assert.match(prompt, /Edge-case coverage/);
+  assert.match(prompt, /RED/);
+  assert.doesNotMatch(prompt, /Spec compliance/);
+  assert.doesNotMatch(prompt, /Security: injection/);
+  assert.match(prompt, /read_file/);
+  assert.match(prompt, /### Task Description\nT/);
+  assert.match(prompt, /### Unified Diff\nd/);
+  assert.match(
+    prompt,
+    /```json\n\n\{"verdict":"approve","findings":\[\],"summary":"\.\.\."\}\n\n```/
+  );
+  const oversized = buildTestReviewPrompt({
+    diff: "x".repeat(MAX_REVIEW_DIFF_CHARS + 10),
+    task: "T",
+    tools: [],
+  });
+  assert.match(oversized, /Diff truncated at/);
+});
+
+test(
+  "runTestReviewStage approve exits 0 and prints verdict JSON; changes-requested exits 1",
+  makeEnv(async (dir) => {
+    const approve = scripted([asFence(APPROVE)]);
+    const opts = base(dir, {
+      range: "main..HEAD",
+      task: "Add widget",
+      queryFn: approve.queryFn,
+      execFn: gitReturning("diff --git a/x b/x\n+x"),
+    });
+    const res = await runTestReviewStage(opts);
+    assert.equal(res.exitCode, 0);
+    assert.deepEqual(JSON.parse(opts.stdout.text()), APPROVE);
+    assert.equal(approve.calls[0].model, preset.tester);
+    assert.match(approve.calls[0].prompt, /Add widget/);
+    assert.match(approve.calls[0].prompt, /\+x/);
+
+    const changes = scripted([asFence(CHANGES)]);
+    const opts2 = base(dir, {
+      range: "main..HEAD",
+      queryFn: changes.queryFn,
+      execFn: gitReturning("diff --git a/x b/x\n+x"),
+    });
+    const res2 = await runTestReviewStage(opts2);
+    assert.equal(res2.exitCode, 1);
+    assert.deepEqual(JSON.parse(opts2.stdout.text()), CHANGES);
+  })
+);
+
+test(
+  "runTestReviewStage narrates tester start/done; empty range exits 2 before querying",
+  makeEnv(async (dir) => {
+    let queryCount = 0;
+    const { queryFn } = scripted([asFence(APPROVE)]);
+    const counted = async (model, prompt, qopts) => {
+      queryCount += 1;
+      return queryFn(model, prompt, qopts);
+    };
+    const events = [];
+
+    const empty = await runTestReviewStage(
+      base(dir, {
+        range: "main..HEAD",
+        queryFn: counted,
+        execFn: gitReturning("   "),
+        log: (msg) => events.push(msg),
+      })
+    );
+    assert.equal(empty.exitCode, 2);
+    assert.match(empty.output, /No changes in range main\.\.HEAD/);
+    assert.equal(queryCount, 0);
+
+    const res = await runTestReviewStage(
+      base(dir, {
+        range: "main..HEAD",
+        queryFn: counted,
+        execFn: gitReturning("diff --git a/x b/x\n+x"),
+        log: (msg) => events.push(msg),
+      })
+    );
+    assert.equal(res.exitCode, 0);
+    assert.equal(events[0], `[test-review] ${preset.tester.name} started`);
+    assert.match(events[1], /^\[test-review\] done in \d+s$/);
+  })
+);
+
+test(
+  "runTestReviewStage retries a malformed verdict once, then exits 3",
+  makeEnv(async (dir) => {
+    const wrong = asFence({ ...APPROVE, verdict: "approved" });
+    const { queryFn, calls } = scripted([wrong, wrong]);
+    const opts = base(dir, {
+      range: "main..HEAD",
+      queryFn,
+      execFn: gitReturning("diff --git a/x b/x\n+x"),
+    });
+    const res = await runTestReviewStage(opts);
+    assert.equal(res.exitCode, 3);
+    assert.equal(calls.length, 2);
+    assert.ok(calls[1].prompt.includes('"verdict":"approved"'));
+    assert.match(calls[1].prompt, /You are the tester/);
+    assert.equal(opts.stdout.text(), "");
+  })
+);
+
+test(
+  "runTestReviewStage recovers when the retry yields a valid verdict",
+  makeEnv(async (dir) => {
+    const { queryFn, calls } = scripted([
+      asFence({ ...APPROVE, findings: {} }),
+      asFence(APPROVE),
+    ]);
+    const res = await runTestReviewStage(
+      base(dir, { range: "main..HEAD", queryFn, execFn: gitReturning("d\n+x") })
+    );
+    assert.equal(res.exitCode, 0);
+    assert.equal(calls.length, 2);
   })
 );

@@ -334,3 +334,36 @@ test(
     assert.equal(readFileSync(configPath, "utf8"), CONFIG_TEMPLATE);
   })
 );
+
+test(
+  "test-review subcommand dispatches the tester model and validates flags",
+  withDir(async (dir) => {
+    let queriedModel = null;
+    const io = deps(join(dir, "data"), {
+      queryFn: async (model) => {
+        queriedModel = model;
+        return {
+          text: `Test review:\n\`\`\`json\n${JSON.stringify(CHANGES_VERDICT)}\n\`\`\``,
+        };
+      },
+      execFn: async () => ({ stdout: "diff --git a/a b/a\n+x", stderr: "" }),
+    });
+
+    const code = await runCli(
+      ["test-review", "--repo", dir, "--range", "base..head"],
+      io
+    );
+    assert.equal(code, 1);
+    assert.equal(queriedModel.name, BUILTIN_PRESETS.hosted.tester.name);
+    assert.deepEqual(JSON.parse(io.stdout.text()), CHANGES_VERDICT);
+
+    const missing = deps(join(dir, "data-flags"));
+    const missingCode = await runCli(["test-review", "--repo", dir], missing);
+    assert.equal(missingCode, 2);
+
+    const help = deps(join(dir, "data-help"));
+    const helpCode = await runCli(["--help"], help);
+    assert.equal(helpCode, 0);
+    assert.match(help.stdout.text(), /test-review --repo/);
+  })
+);
