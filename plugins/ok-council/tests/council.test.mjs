@@ -307,7 +307,7 @@ test("storage: multiline Ukrainian query with quotes/backticks round-trips as si
   }
 });
 
-test("runCouncil: 3-model hosted (parallel Phase 1, Phase 2 peer review, self-score exclusion, Chairman rotation) and 4-model balanced", async () => {
+test("runCouncil: 4-model hosted (parallel Phase 1, Phase 2 peer review, self-score exclusion, Chairman rotation) and 4-model balanced", async () => {
   const dataRoot = mkdtempSync(join(tmpdir(), "ok-council-orch-"));
   try {
     const cfg = loadConfig({ dataRoot, env: {} });
@@ -322,9 +322,9 @@ test("runCouncil: 3-model hosted (parallel Phase 1, Phase 2 peer review, self-sc
       ],
     });
 
-    // Run 3 consecutive `hosted` sessions to verify rotation across all 3 models
+    // Run 4 consecutive `hosted` sessions to verify rotation across all 4 models
     const chairmen = [];
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 4; i++) {
       mock.stats.maxConcurrentPhase1 = 0;
       const res = await runCouncil({
         query: `Hosted architecture question #${i + 1}`,
@@ -337,8 +337,8 @@ test("runCouncil: 3-model hosted (parallel Phase 1, Phase 2 peer review, self-sc
 
       assert.equal(
         mock.stats.maxConcurrentPhase1,
-        3,
-        "All 3 hosted models must run concurrently in Phase 1"
+        4,
+        "All 4 hosted models must run concurrently in Phase 1"
       );
       assert.match(res.runId, /^council-\d+-[0-9a-f]{6}$/);
       assert.equal(res.record.schema_version, 1);
@@ -347,12 +347,12 @@ test("runCouncil: 3-model hosted (parallel Phase 1, Phase 2 peer review, self-sc
       assert.equal(res.record.chairman_fallback, false);
       chairmen.push(res.record.chairman);
 
-      // Every healthy model must have exactly 2 peer scores (3 models minus self-score!)
+      // Every healthy model must have exactly 3 peer scores (4 models minus self-score!)
       for (const m of hostedPreset.models) {
         const ps = res.record.peer_scores[m.name];
         assert.ok(ps, `Missing peer_scores entry for ${m.name}`);
-        assert.equal(ps.accuracy.length, 2);
-        assert.equal(ps.insight.length, 2);
+        assert.equal(ps.accuracy.length, 3);
+        assert.equal(ps.insight.length, 3);
         assert.equal(
           ps.by_reviewer[m.name],
           undefined,
@@ -438,7 +438,7 @@ test("runCouncil: 3-model hosted (parallel Phase 1, Phase 2 peer review, self-sc
       balancedRes.record.chairman_source_models,
       balancedPreset.models.map((m) => m.name)
     );
-    assert.equal(countPresetRuns(dataRoot, "hosted"), 3);
+    assert.equal(countPresetRuns(dataRoot, "hosted"), 4);
     assert.equal(countPresetRuns(dataRoot, "balanced"), 1);
   } finally {
     rmSync(dataRoot, { recursive: true, force: true });
@@ -453,7 +453,7 @@ test("runCouncil: Phase 1/Phase 3 Chairman fallback, 2-survivor review skip, and
     const balancedPreset = resolvePreset(cfg, "balanced");
     const frontierPreset = resolvePreset(cfg, "frontier");
 
-    // Case A: Pinned Chairman fails in Phase 1 (3-model preset -> 2 healthy -> skips Phase 2, falls back in Phase 3)
+    // Case A: Pinned Chairman + one more model fail in Phase 1 (4-model preset -> 2 healthy -> skips Phase 2, falls back in Phase 3)
     const phase1PinnedFailRes = await runCouncil({
       query: "What happens when pinned chairman fails Phase 1?",
       preset: hostedPreset,
@@ -468,7 +468,11 @@ test("runCouncil: Phase 1/Phase 3 Chairman fallback, 2-survivor review skip, and
         if (isPhase2) {
           throw new Error("Phase 2 should be skipped when only 2 models survive");
         }
-        if (!isPhase3 && modelSpec.name === "inkling-2-small") {
+        if (
+          !isPhase3 &&
+          (modelSpec.name === "inkling-2-small" ||
+            modelSpec.name === "muse-spark-open")
+        ) {
           return {
             ok: false,
             text: "",
@@ -481,7 +485,7 @@ test("runCouncil: Phase 1/Phase 3 Chairman fallback, 2-survivor review skip, and
         if (isPhase3) {
           return {
             ok: true,
-            text: SAMPLE_VERDICT("- muse-spark-open\n- glm-5.3"),
+            text: SAMPLE_VERDICT("- glm-5.3\n- ergo"),
             tokensIn: 200,
             tokensOut: 150,
             latencyMs: 30,
@@ -500,13 +504,18 @@ test("runCouncil: Phase 1/Phase 3 Chairman fallback, 2-survivor review skip, and
     });
 
     assert.equal(phase1PinnedFailRes.record.review_mode, "skipped");
-    assert.equal(phase1PinnedFailRes.record.chairman, "muse-spark-open");
+    assert.equal(phase1PinnedFailRes.record.chairman, "glm-5.3");
     assert.equal(phase1PinnedFailRes.record.chairman_fallback, true);
     const failedRec = phase1PinnedFailRes.record.models.find(
       (m) => m.name === "inkling-2-small"
     );
     assert.equal(failedRec.failed, true);
     assert.match(failedRec.failure_reason, /503/);
+    const failedRec2 = phase1PinnedFailRes.record.models.find(
+      (m) => m.name === "muse-spark-open"
+    );
+    assert.equal(failedRec2.failed, true);
+    assert.match(failedRec2.failure_reason, /503/);
     assert.match(phase1PinnedFailRes.markdown, /inkling-2-small/);
 
     // Case A2: Rotating Chairman where preset.models[0] fails Phase 1 -> next healthy model synthesizes
@@ -662,6 +671,7 @@ test("runCouncil: Phase 1/Phase 3 Chairman fallback, 2-survivor review skip, and
         assert.match(err.message, /inkling-2-small/);
         assert.match(err.message, /muse-spark-open/);
         assert.match(err.message, /glm-5\.3/);
+        assert.match(err.message, /ergo/);
         return true;
       }
     );
@@ -704,6 +714,7 @@ test("runCouncil: Phase 1/Phase 3 Chairman fallback, 2-survivor review skip, and
         assert.match(err.message, /muse-spark-open/);
         assert.match(err.message, /HTTP 502: Bad Gateway/);
         assert.match(err.message, /glm-5\.3/);
+        assert.match(err.message, /ergo/);
         assert.match(err.message, /Request timed out after 600000ms/);
         return true;
       }
@@ -738,27 +749,27 @@ test("runCouncil emits per-model progress events with timings and phase summarie
     );
     assert.equal(
       startedPhase1.length,
-      3,
+      4,
       "one started line per preset model"
     );
     const donePhase1 = events.filter((m) =>
       /^Phase 1: .+ done in \d+s$/.test(m)
     );
-    assert.equal(donePhase1.length, 3);
+    assert.equal(donePhase1.length, 4);
     assert.ok(
       events.some((m) =>
-        /^Phase 1: complete — 3\/3 healthy in \d+(s|m\d+s)$/.test(m)
+        /^Phase 1: complete — 4\/4 healthy in \d+(s|m\d+s)$/.test(m)
       )
     );
 
     const startedPhase2 = events.filter((m) =>
       /^Phase 2: .+ started$/.test(m)
     );
-    assert.equal(startedPhase2.length, 3);
+    assert.equal(startedPhase2.length, 4);
     const donePhase2 = events.filter((m) =>
       /^Phase 2: .+ done in \d+s$/.test(m)
     );
-    assert.equal(donePhase2.length, 3);
+    assert.equal(donePhase2.length, 4);
     assert.ok(
       events.some((m) => /^Phase 2: complete in \d+(s|m\d+s)$/.test(m))
     );

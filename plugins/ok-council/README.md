@@ -103,6 +103,7 @@ Default preset when unspecified: **`hosted`**.
 | **`hosted`** _(default)_ | `inkling-2-small` | `rits/thinkingmachines/Inkling-2-Small` | `openai-chat` | `xhigh` |
 | | `muse-spark-open` | `rits/meta-models/Muse-Spark-Open-816B-A42B-NVFP4` | `openai-chat` | — |
 | | `glm-5.3` | `rits/zai-org/glm-5-3` | `openai-chat` | — |
+| | `ergo` | `rits/Amazon-FMR/Ergo` | `openai-chat` | — |
 | **`balanced`** | `claude-sonnet-5.5` | `claude-sonnet-5-5` | `anthropic-messages` | `high` |
 | | `gpt-6-luna` | `gpt-6-luna` | `openai-responses` | `xhigh` |
 | | `gemini-4-neon` | `gemini-4-neon` | `openai-chat` | — |
@@ -190,7 +191,7 @@ On first run the plugin writes a commented template to `~/.ok-plugins/ok-council
 // Regenerate with: node scripts/council.mjs config reset
 {
   // "defaultPreset": "balanced",
-  "$generatedBy": "ok-council@2.4.0"
+  "$generatedBy": "ok-council@2.5.0"
 }
 ```
 
@@ -199,7 +200,7 @@ To change the default preset, uncomment the single `"defaultPreset"` line and se
 ```jsonc
 {
   "defaultPreset": "frontier",
-  "$generatedBy": "ok-council@2.4.0"
+  "$generatedBy": "ok-council@2.5.0"
 }
 ```
 

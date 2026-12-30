@@ -449,8 +449,8 @@ test("benchmarkChairman: parallel candidate synthesis, Verdict A..N anonymizatio
       ];
       assert.equal(
         verdictBlocks.length,
-        3,
-        "Judge prompt must present all 3 anonymized Verdict A..C sections"
+        4,
+        "Judge prompt must present all 4 anonymized Verdict A..D sections"
       );
 
       const scores = {};
@@ -489,7 +489,7 @@ test("benchmarkChairman: parallel candidate synthesis, Verdict A..N anonymizatio
       }
 
       // muse-spark-open tries to self-vote `best: ownLetter` (must become null!);
-      // the other two models legitimately vote `best: museLetter`.
+      // the other three models legitimately vote `best: museLetter`.
       const best =
         modelSpec.name === "muse-spark-open" ? ownLetter : museLetter;
 
@@ -517,13 +517,13 @@ test("benchmarkChairman: parallel candidate synthesis, Verdict A..N anonymizatio
 
     assert.equal(
       maxConcurrentSynthesis,
-      3,
-      "All 3 preset models must synthesize Phase 3 verdicts concurrently"
+      4,
+      "All 4 preset models must synthesize Phase 3 verdicts concurrently"
     );
     assert.equal(
       maxConcurrentJudging,
-      3,
-      "All 3 preset models must judge anonymized verdicts concurrently"
+      4,
+      "All 4 preset models must judge anonymized verdicts concurrently"
     );
     assert.equal(singleRes.entries.length, 1);
 
@@ -538,6 +538,7 @@ test("benchmarkChairman: parallel candidate synthesis, Verdict A..N anonymizatio
       "inkling-2-small",
       "muse-spark-open",
       "glm-5.3",
+      "ergo",
     ]) {
       const cand = entry1.candidates[modelName];
       assert.ok(cand, `Missing candidate entry for ${modelName}`);
@@ -546,11 +547,11 @@ test("benchmarkChairman: parallel candidate synthesis, Verdict A..N anonymizatio
         undefined,
         `Self-score by ${modelName} must be excluded`
       );
-      assert.equal(cand.scores.synthesis.length, 2);
+      assert.equal(cand.scores.synthesis.length, 3);
     }
-    // muse-spark-open tried to vote `best` for itself -> null; other 2 voted muse-spark-open -> 2 votes
+    // muse-spark-open tried to vote `best` for itself -> null; other 3 voted muse-spark-open -> 3 votes
     assert.equal(entry1.best_picks["muse-spark-open"], null);
-    assert.equal(entry1.candidates["muse-spark-open"].best_votes, 2);
+    assert.equal(entry1.candidates["muse-spark-open"].best_votes, 3);
     assert.ok(Math.abs(entry1.candidates["muse-spark-open"].composite - 9) < 1e-6);
 
     // 2) Benchmark `--last 2` runs: no filter, default jury (config preset = hosted),
@@ -1403,7 +1404,7 @@ test("benchmarkChairman: literal last-N selection with per-run candidates, expli
     );
     assert.deepEqual(
       Object.keys(mixedRes.entries[0].candidates).sort(),
-      ["glm-5.3", "inkling-2-small", "muse-spark-open"]
+      ["ergo", "glm-5.3", "inkling-2-small", "muse-spark-open"]
     );
     assert.deepEqual(
       Object.keys(mixedRes.entries[1].candidates).sort(),
@@ -1508,6 +1509,7 @@ test("benchmarkChairman: literal last-N selection with per-run candidates, expli
     });
 
     assert.deepEqual(phaseCalls.synthesis.sort(), [
+      "ergo",
       "glm-5.3",
       "inkling-2-small",
       "muse-spark-open",
