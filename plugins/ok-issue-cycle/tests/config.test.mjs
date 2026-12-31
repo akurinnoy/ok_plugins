@@ -45,6 +45,7 @@ test("catalog and presets expose the required frozen role mappings", () => {
   assert.deepEqual(Object.keys(MODEL_CATALOG), [
     "glm-5.3",
     "inkling-2-small",
+    "ergo",
     "claude-sonnet-5.5",
     "claude-opus-5.5",
     "gpt-6-luna",
@@ -65,6 +66,12 @@ test("catalog and presets expose the required frozen role mappings", () => {
       provider: "thinkingmachines",
       protocol: "openai-chat",
       effort: "xhigh",
+    },
+    "ergo": {
+      name: "ergo",
+      modelId: "rits/Amazon-FMR/Ergo",
+      provider: "amazon-fmr",
+      protocol: "openai-chat",
     },
     "claude-sonnet-5.5": {
       name: "claude-sonnet-5.5",
@@ -122,6 +129,7 @@ test("catalog and presets expose the required frozen role mappings", () => {
           name: preset.name,
           planner: preset.planner.name,
           implementer: preset.implementer.name,
+          tester: preset.tester.name,
           reviewer: preset.reviewer.name,
         },
       ])
@@ -130,38 +138,44 @@ test("catalog and presets expose the required frozen role mappings", () => {
       hosted: {
         name: "hosted",
         planner: "glm-5.3",
-        implementer: "inkling-2-small",
+        implementer: "ergo",
+        tester: "inkling-2-small",
         reviewer: "glm-5.3",
       },
       anthropic: {
         name: "anthropic",
         planner: "claude-sonnet-5.5",
         implementer: "claude-sonnet-5.5",
+        tester: "claude-sonnet-5.5",
         reviewer: "claude-opus-5.5",
       },
       openai: {
         name: "openai",
         planner: "gpt-6-luna",
         implementer: "gpt-6-luna",
+        tester: "gpt-6-luna",
         reviewer: "gpt-6.2-astra",
       },
       google: {
         name: "google",
         planner: "gemini-4-neon",
         implementer: "gemini-4-neon",
+        tester: "gemini-4-neon",
         reviewer: "gemini-4-carbon",
       },
     }
   );
   for (const preset of Object.values(BUILTIN_PRESETS)) {
     assert.notEqual(preset.implementer.name, preset.reviewer.name);
+    assert.notEqual(preset.tester.name, preset.reviewer.name);
     assert.equal(Object.isFrozen(preset), true);
     assert.equal(Object.isFrozen(preset.planner), true);
+    assert.equal(Object.isFrozen(preset.tester), true);
   }
 });
 
 test("template parses as shipped and with its defaultPreset setting enabled", () => {
-  assert.equal(PLUGIN_VERSION, "2.2.1");
+  assert.equal(PLUGIN_VERSION, "2.3.0");
   assert.equal(DEFAULT_BASE_URL, "https://api.enmaas.devshift.net");
   assert.equal(DEFAULT_TIMEOUT_MS, 600_000);
   assert.equal(
@@ -172,12 +186,12 @@ test("template parses as shipped and with its defaultPreset setting enabled", ()
 // Regenerate with: node scripts/issue-cycle.mjs config reset
 {
   // "defaultPreset": "hosted",
-  "$generatedBy": "ok-issue-cycle@2.2.1"
+  "$generatedBy": "ok-issue-cycle@2.3.0"
 }
 `
   );
   assert.deepEqual(JSON.parse(stripJsoncComments(CONFIG_TEMPLATE)), {
-    $generatedBy: "ok-issue-cycle@2.2.1",
+    $generatedBy: "ok-issue-cycle@2.3.0",
   });
 
   const enabled = CONFIG_TEMPLATE.replace(
@@ -186,7 +200,7 @@ test("template parses as shipped and with its defaultPreset setting enabled", ()
   );
   assert.deepEqual(JSON.parse(stripJsoncComments(enabled)), {
     defaultPreset: "hosted",
-    $generatedBy: "ok-issue-cycle@2.2.1",
+    $generatedBy: "ok-issue-cycle@2.3.0",
   });
 });
 
@@ -369,7 +383,7 @@ test("loadConfig accepts only defaultPreset, honors environment base URL, and no
 
     writeFileSync(
       configPath,
-      JSON.stringify({ $generatedBy: "ok-issue-cycle@2.2.1", $extra: true })
+      JSON.stringify({ $generatedBy: "ok-issue-cycle@2.3.0", $extra: true })
     );
     const clean = captureStderr();
     const defaultConfig = loadConfig({
@@ -429,6 +443,12 @@ test("resolvePreset selects roles and reports available names for unknown preset
       protocol: "openai-chat",
     },
     implementer: {
+      name: "ergo",
+      modelId: "rits/Amazon-FMR/Ergo",
+      provider: "amazon-fmr",
+      protocol: "openai-chat",
+    },
+    tester: {
       name: "inkling-2-small",
       modelId: "rits/thinkingmachines/Inkling-2-Small",
       provider: "thinkingmachines",

@@ -565,7 +565,7 @@ describe("pr-review.mjs CLI (runCli)", () => {
     // Shorthand preset flags map to expected mechanical model on `summary`
     const expectedMechanicalByFlag = [
       ["--mix", "gemini-3.8-flash"],
-      ["--hosted", "deepseek-flash"],
+      ["--hosted", "ergo"],
       ["--anthropic", "claude-sonnet-5.5"],
       ["--openai", "gpt-5.4-mini"],
       ["--google", "gemini-3.8-flash"],

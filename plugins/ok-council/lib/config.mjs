@@ -8,7 +8,7 @@ import {
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-export const PLUGIN_VERSION = "2.4.0";
+export const PLUGIN_VERSION = "2.5.0";
 
 export const DEFAULT_BASE_URL = "https://api.enmaas.devshift.net";
 export const DEFAULT_TIMEOUT_MS = 600_000;
@@ -45,6 +45,12 @@ export const BUILTIN_PRESETS = deepFreeze({
         name: "glm-5.3",
         modelId: "rits/zai-org/glm-5-3",
         provider: "zai",
+        protocol: "openai-chat",
+      },
+      {
+        name: "ergo",
+        modelId: "rits/Amazon-FMR/Ergo",
+        provider: "amazon-fmr",
         protocol: "openai-chat",
       },
     ],

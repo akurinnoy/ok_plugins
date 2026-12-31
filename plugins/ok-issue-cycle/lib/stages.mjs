@@ -11,6 +11,8 @@ import {
   buildReviewPrompt,
   buildSpecFormatRetryPrompt,
   buildSpecPrompt,
+  buildTestReviewFormatRetryPrompt,
+  buildTestReviewPrompt,
   parseVerdict,
   validatePlan,
   validateSpec,
@@ -459,6 +461,57 @@ export async function runReviewStage(opts) {
       throw err;
     }
     opts.log?.(`[review] done in ${elapsedSeconds(t0)}s`);
+    emit(streams.stderr, checked.note);
+    const json = JSON.stringify(checked.verdict, null, 2);
+    emit(streams.stdout, json);
+    return {
+      exitCode: checked.verdict.verdict === "approve" ? 0 : 1,
+      output: json,
+    };
+  } catch (err) {
+    if (err instanceof StageExit) {
+      return fail(streams, err.exitCode, err.message);
+    }
+    throw err;
+  }
+}
+
+export async function runTestReviewStage(opts) {
+  const streams = resolveStreams(opts);
+  try {
+    const jail = openJail(opts.repoPath);
+    const diff = await readDiff(opts);
+    const prompt = buildTestReviewPrompt({
+      diff,
+      task: opts.task,
+      tools: jail.tools,
+    });
+    const queryFn = resolveQueryFn(opts);
+    opts.log?.(`[test-review] ${opts.preset.tester.name} started`);
+    const t0 = Date.now();
+    let checked;
+    try {
+      checked = await queryValidated({
+        stage: "test-review",
+        queryFn,
+        model: opts.preset.tester,
+        prompt,
+        queryOpts: buildQueryOpts(opts, jail),
+        retryPromptFor: buildTestReviewFormatRetryPrompt,
+        validate: (raw) => {
+          const parsed = parseVerdict(raw);
+          return parsed.ok
+            ? { ok: true, verdict: parsed.verdict, note: parsed.note }
+            : parsed;
+        },
+      });
+    } catch (err) {
+      opts.log?.(
+        `[test-review] failed in ${elapsedSeconds(t0)}s: ${errorMessage(err)}`
+      );
+      throw err;
+    }
+    opts.log?.(`[test-review] done in ${elapsedSeconds(t0)}s`);
     emit(streams.stderr, checked.note);
     const json = JSON.stringify(checked.verdict, null, 2);
     emit(streams.stdout, json);

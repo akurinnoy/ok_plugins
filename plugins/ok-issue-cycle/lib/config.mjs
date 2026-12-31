@@ -8,7 +8,7 @@ import {
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-export const PLUGIN_VERSION = "2.2.1";
+export const PLUGIN_VERSION = "2.3.0";
 
 export const DEFAULT_BASE_URL = "https://api.enmaas.devshift.net";
 export const DEFAULT_TIMEOUT_MS = 600_000;
@@ -40,6 +40,12 @@ export const MODEL_CATALOG = deepFreeze({
     provider: "thinkingmachines",
     protocol: "openai-chat",
     effort: "xhigh",
+  },
+  "ergo": {
+    name: "ergo",
+    modelId: "rits/Amazon-FMR/Ergo",
+    provider: "amazon-fmr",
+    protocol: "openai-chat",
   },
   "claude-sonnet-5.5": {
     name: "claude-sonnet-5.5",
@@ -108,6 +114,7 @@ function clonePreset(preset) {
     name: preset.name,
     planner: cloneModelSpec(preset.planner),
     implementer: cloneModelSpec(preset.implementer),
+    tester: cloneModelSpec(preset.tester),
     reviewer: cloneModelSpec(preset.reviewer),
   };
 }
@@ -116,25 +123,29 @@ export const BUILTIN_PRESETS = deepFreeze({
   hosted: {
     name: "hosted",
     planner: catalogModel("glm-5.3"),
-    implementer: catalogModel("inkling-2-small"),
+    implementer: catalogModel("ergo"),
+    tester: catalogModel("inkling-2-small"),
     reviewer: catalogModel("glm-5.3"),
   },
   anthropic: {
     name: "anthropic",
     planner: catalogModel("claude-sonnet-5.5"),
     implementer: catalogModel("claude-sonnet-5.5"),
+    tester: catalogModel("claude-sonnet-5.5"),
     reviewer: catalogModel("claude-opus-5.5"),
   },
   openai: {
     name: "openai",
     planner: catalogModel("gpt-6-luna"),
     implementer: catalogModel("gpt-6-luna"),
+    tester: catalogModel("gpt-6-luna"),
     reviewer: catalogModel("gpt-6.2-astra"),
   },
   google: {
     name: "google",
     planner: catalogModel("gemini-4-neon"),
     implementer: catalogModel("gemini-4-neon"),
+    tester: catalogModel("gemini-4-neon"),
     reviewer: catalogModel("gemini-4-carbon"),
   },
 });

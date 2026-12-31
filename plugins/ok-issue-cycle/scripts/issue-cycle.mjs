@@ -15,9 +15,10 @@ import {
   runPlanStage,
   runReviewStage,
   runSpecStage,
+  runTestReviewStage,
 } from "../lib/stages.mjs";
 
-const SUBCOMMANDS = new Set(["presets", "config", "spec", "plan", "review"]);
+const SUBCOMMANDS = new Set(["presets", "config", "spec", "plan", "review", "test-review"]);
 const VALUE_FLAGS = new Set([
   "data-root",
   "repo",
@@ -42,6 +43,7 @@ const USAGE_TEXT = [
   "  node scripts/issue-cycle.mjs spec --repo <path> --issue <file> --verdict <file> --out <file> [--preset <name>] [--timeout-ms <ms>] [--progress-file <path>]",
   "  node scripts/issue-cycle.mjs plan --repo <path> (--spec <file> | --issue <file>) --out <file> [--preset <name>] [--timeout-ms <ms>] [--progress-file <path>]",
   "  node scripts/issue-cycle.mjs review --repo <path> --range <base>..<head> [--task <text>] [--preset <name>] [--timeout-ms <ms>] [--progress-file <path>]",
+  "  node scripts/issue-cycle.mjs test-review --repo <path> --range <base>..<head> [--task <text>] [--preset <name>] [--timeout-ms <ms>] [--progress-file <path>]",
   "  node scripts/issue-cycle.mjs --help",
   "",
   "Stage options:",
@@ -93,7 +95,7 @@ function parseArgv(rawArgs) {
         subcommand = token;
       } else if (subcommand === null && positionals.length === 0) {
         throw new CliUsageError(
-          `Unknown subcommand "${token}". Expected one of: presets, config reset, spec, plan, review. Pass --help for usage.`
+          `Unknown subcommand "${token}". Expected one of: presets, config reset, spec, plan, review, test-review. Pass --help for usage.`
         );
       } else {
         positionals.push(token);
@@ -214,7 +216,7 @@ function formatPresetsMarkdown(config) {
       "| Role | Name | Wire ID | Protocol | Effort |",
       "| --- | --- | --- | --- | --- |"
     );
-    for (const role of ["planner", "implementer", "reviewer"]) {
+    for (const role of ["planner", "implementer", "tester", "reviewer"]) {
       const model = preset[role];
       lines.push(
         `| ${role} | \`${model.name}\` | \`${model.modelId}\` | \`${model.protocol}\` | ${model.effort ? `\`${model.effort}\`` : "—"} |`
@@ -287,6 +289,9 @@ async function runStage(subcommand, flags, deps, env, streams) {
   }
 
   stageOpts.execFn = deps.execFn;
+  if (subcommand === "test-review") {
+    return (await runTestReviewStage(stageOpts)).exitCode;
+  }
   return (await runReviewStage(stageOpts)).exitCode;
 }
 
@@ -303,7 +308,7 @@ export async function runCli(argv, deps = {}) {
     }
     if (!subcommand) {
       throw new CliUsageError(
-        "Missing subcommand. Expected one of: presets, config, spec, plan, review. Pass --help for usage."
+        "Missing subcommand. Expected one of: presets, config, spec, plan, review, test-review. Pass --help for usage."
       );
     }
 

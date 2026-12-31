@@ -11,7 +11,7 @@ import {
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-export const PLUGIN_VERSION = "2.5.0";
+export const PLUGIN_VERSION = "2.6.0";
 
 export const DEFAULT_BASE_URL = "https://api.enmaas.devshift.net";
 export const DEFAULT_TIMEOUT_MS = 600_000;
@@ -110,10 +110,10 @@ export const MODEL_CATALOG = deepFreeze({
     protocol: "openai-chat",
     effort: "xhigh",
   },
-  "deepseek-flash": {
-    name: "deepseek-flash",
-    modelId: "rits/deepseek-ai/DeepSeek-V4.1-Flash-1017",
-    provider: "deepseek",
+  "ergo": {
+    name: "ergo",
+    modelId: "rits/Amazon-FMR/Ergo",
+    provider: "amazon-fmr",
     protocol: "openai-chat",
   },
 });
@@ -159,13 +159,14 @@ export const BUILTIN_PRESETS = deepFreeze({
       catalogModel("inkling-2-small"),
       catalogModel("muse-spark-open"),
       catalogModel("glm-5.3"),
+      catalogModel("ergo"),
     ],
     deepReview: catalogModel("glm-5.3"),
     impact: catalogModel("glm-5.3"),
     verifyCode: catalogModel("glm-5.3"),
     crossChecker: catalogModel("inkling-2-small"),
     synthesis: catalogModel("glm-5.3"),
-    mechanical: catalogModel("deepseek-flash"),
+    mechanical: catalogModel("ergo"),
   },
   anthropic: {
     name: "anthropic",

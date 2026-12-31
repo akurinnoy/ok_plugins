@@ -29,7 +29,7 @@ Choose `--preset <name>` based on user flags or decision stakes:
 
 | Trigger / Stakes | Preset | Models |
 |---|---|---|
-| Default (when unspecified or `--hosted`), "hosted only", or open-weights only | `hosted` | `inkling-2-small`, `muse-spark-open`, `glm-5.3` |
+| Default (when unspecified or `--hosted`), "hosted only", or open-weights only | `hosted` | `inkling-2-small`, `muse-spark-open`, `glm-5.3`, `ergo` |
 | `--balanced` | `balanced` | `claude-sonnet-5.5`, `gpt-6-luna`, `gemini-4-neon`, `inkling-2-small` |
 | `--frontier`, "frontier", or high-stakes / irreversible architecture decisions | `frontier` | `claude-opus-5.5`, `gpt-6.2-astra`, `gemini-4-carbon`, `muse-spark-open` |
 

@@ -1,6 +1,6 @@
 # ok-pr-review
 
-A zero-dependency multi-harness PR review plugin (`v2.5.0`) for **Claude Code**, **Codex CLI**, and **OpenCode v2**. Runs a deterministic Node.js ESM pipeline over the **EnMaaS HTTP API** with 5 criticality-tiered presets (`--mix`, `--hosted`, `--anthropic`, `--openai`, `--google`), pinned 3-way read-only git worktree inspection (`pr`, `base`, `main`), voice-styled comment drafting, two-pass adversarial fact-checking, and human-gated GitHub review posting.
+A zero-dependency multi-harness PR review plugin (`v2.6.0`) for **Claude Code**, **Codex CLI**, and **OpenCode v2**. Runs a deterministic Node.js ESM pipeline over the **EnMaaS HTTP API** with 5 criticality-tiered presets (`--mix`, `--hosted`, `--anthropic`, `--openai`, `--google`), pinned 3-way read-only git worktree inspection (`pr`, `base`, `main`), voice-styled comment drafting, two-pass adversarial fact-checking, and human-gated GitHub review posting.
 
 ## How It Works
 
@@ -115,18 +115,18 @@ Or point `opencode.jsonc` at a local checkout for development:
 
 Default preset when unspecified: **`hosted`**.
 
-- **Cross-family presets (`--mix`, `--hosted`)** run a **3-model parallel ensemble + `reconcile`** on `review`.
+- **Cross-family presets (`--mix`, `--hosted`)** run a **3-model (`--mix`) or 4-model (`--hosted`) parallel ensemble + `reconcile`** on `review`.
 - **Single-vendor presets (`--anthropic`, `--openai`, `--google`)** run **1 flagship reviewer** on `review` and cascade mid-tier and fast models from the same vendor onto synthesis and mechanical stages.
 
 | Stage / Role | `--mix` | `--hosted` (RITS) | `--anthropic` | `--openai` | `--google` |
 |---|---|---|---|---|---|
-| **`reviewers`** | `claude-opus-5.5` + `gpt-6.2-astra` + `gemini-4-carbon` | `inkling-2-small` + `muse-spark-open` + `glm-5.3` | `claude-opus-5.5` | `gpt-6.2-astra` | `gemini-4-carbon` |
+| **`reviewers`** | `claude-opus-5.5` + `gpt-6.2-astra` + `gemini-4-carbon` | `inkling-2-small` + `muse-spark-open` + `glm-5.3` + `ergo` | `claude-opus-5.5` | `gpt-6.2-astra` | `gemini-4-carbon` |
 | **`deepReview`** | `claude-opus-5.5` | `glm-5.3` | `claude-opus-5.5` | `gpt-6.2-astra` | `gemini-4-carbon` |
 | **`impact`** | `gpt-6.2-astra` | `glm-5.3` | `claude-opus-5.5` | `gpt-6.2-sol` | `gemini-4-carbon` |
 | **`verifyCode`** | `gpt-6.2-astra` | `glm-5.3` | `claude-opus-5.5` | `gpt-6.2-astra` | `gemini-4-carbon` |
 | **`crossChecker`** | `claude-sonnet-5.5` | `inkling-2-small` | `claude-sonnet-5.5` | `gpt-6.2-sol` | `gemini-4-neon` |
 | **`synthesis`** | `claude-sonnet-5.5` | `glm-5.3` | `claude-sonnet-5.5` | `gpt-6-luna` | `gemini-4-neon` |
-| **`mechanical`** | `gemini-3.8-flash` | `deepseek-flash` | `claude-sonnet-5.5` | `gpt-5.4-mini` | `gemini-3.8-flash` |
+| **`mechanical`** | `gemini-3.8-flash` | `ergo` | `claude-sonnet-5.5` | `gpt-5.4-mini` | `gemini-3.8-flash` |
 
 ## Usage in Chat
 
@@ -223,7 +223,7 @@ On first run the plugin writes a commented template to `~/.ok-plugins/ok-pr-revi
 // Regenerate with: node scripts/pr-review.mjs config reset
 {
   // "defaultPreset": "mix",
-  "$generatedBy": "ok-pr-review@2.5.0"
+  "$generatedBy": "ok-pr-review@2.6.0"
 }
 ```
 
@@ -232,7 +232,7 @@ To change the default preset, uncomment the single `"defaultPreset"` line and se
 ```jsonc
 {
   "defaultPreset": "hosted",
-  "$generatedBy": "ok-pr-review@2.5.0"
+  "$generatedBy": "ok-pr-review@2.6.0"
 }
 ```
 
@@ -299,8 +299,8 @@ All review artifacts and cached worktrees are stored under `${OK_PR_REVIEW_HOME:
 
 ```text
 plugins/ok-pr-review/
-├── .claude-plugin/plugin.json         # Claude Code manifest (v2.5.0)
-├── .codex-plugin/plugin.json          # Codex CLI manifest (v2.5.0)
+├── .claude-plugin/plugin.json         # Claude Code manifest (v2.6.0)
+├── .codex-plugin/plugin.json          # Codex CLI manifest (v2.6.0)
 ├── package.json                       # OpenCode v2 ESM package manifest (zero dependencies)
 ├── index.js                           # OpenCode v2 skill registration via ctx.skill.transform
 ├── skills/

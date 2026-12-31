@@ -167,6 +167,31 @@ export function buildReviewPrompt({ diff, task, tools } = {}) {
   ].join("\n\n");
 }
 
+export function buildTestReviewPrompt({ diff, task, tools } = {}) {
+  return [
+    "You are the tester. Assess ONLY the test quality of the diff below: whether the tests actually verify the task's acceptance criteria. Do not review production-code correctness, security, or style — a separate reviewer stage owns those.",
+    toolsSection(tools),
+    "",
+    "Test-Quality Checklist:",
+    "1. Acceptance-criteria coverage: every behaviour the task asks for is exercised by a test that would fail without the change. Flag acceptance criteria with no failing-first test as `critical`.",
+    "2. Edge-case coverage: boundary inputs, error paths, and empty/oversized/malformed inputs are exercised by tests, not only the happy path.",
+    "3. Meaningful assertions (RED→GREEN evidence): tests assert observable behaviour, would fail before the change, and do not merely mirror the implementation. Flag tests that assert nothing meaningful or look written after the fact as `important` or `critical`.",
+    "4. Test structure quality: naming, arrangement, assertion strength, duplication.",
+    "",
+    "Verify claims with the tools before reporting them; do not report issues you have not confirmed in the code.",
+    "",
+    VERDICT_SCHEMA_TEXT,
+    "",
+    "End your response with a single fenced JSON block containing only the verdict object:",
+    "```json",
+    '{"verdict":"approve","findings":[],"summary":"..."}',
+    "```",
+    "",
+    `### Task Description\n${asText(task).trim() || "(no task description provided; review the tests for general coverage and meaningfulness)"}`,
+    `### Unified Diff\n${truncateDiff(diff) || "(empty diff)"}`,
+  ].join("\n\n");
+}
+
 function retryPrompt(intro, contract, raw, reason, finalInstruction) {
   return [
     intro,
@@ -202,6 +227,16 @@ export function buildPlanFormatRetryPrompt(raw, reason) {
 export function buildReviewFormatRetryPrompt(raw, reason) {
   return retryPrompt(
     "Your previous review output did not contain a valid verdict JSON block. Re-emit the verdict.",
+    VERDICT_SCHEMA_TEXT,
+    raw,
+    reason,
+    'Return ONLY a single fenced JSON block (```json ... ```) containing the verdict object that follows this schema exactly. Do not use any other `verdict` or `severity` value. Preserve the findings from your previous output.'
+  );
+}
+
+export function buildTestReviewFormatRetryPrompt(raw, reason) {
+  return retryPrompt(
+    "You are the tester. Your previous output did not contain a valid verdict JSON block. Re-emit the verdict.",
     VERDICT_SCHEMA_TEXT,
     raw,
     reason,
